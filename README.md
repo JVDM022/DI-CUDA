@@ -7,11 +7,11 @@ two-phase comparison using ANG phase assignments and local SHT masters.
 ## Run Kamiak DI
 
 - **macOS:** double-click `Kamiak DI.command` in this folder, or open `desktop/Kamiak DI.app` while keeping it in the desktop folder.
-- **Windows:** double-click `Kamiak DI.cmd` in this folder.
+- **Windows:** extract `Kamiak-DI-Windows-x64.zip` and open `Kamiak DI.exe` in the extracted folder. See [Windows packaging](desktop/README.md#windows-portable-app). The source launcher `Kamiak DI.cmd` remains available for developers.
 - **Development fallback:** `python3 desktop/kamiak_di.py` opens the older Tk GUI.
 
 The React interface opens in a native desktop window. The new Apple-silicon
-Mac build bundles Electron and Python under `dist/native/`; it needs no Terminal,
+Mac build and Windows x64 portable package bundle Electron and Python under `dist/native/`; it needs no Terminal,
 browser or separate Python installation. OpenSSH is required. Use **Log in to Kamiak** in the app to authenticate with your configured opkssh
 installation. Kamiak must already have the project's HPC environment
 and scratch-enabled launcher installed under `~/kikuchipyCUDA`.

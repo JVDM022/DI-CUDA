@@ -11,9 +11,8 @@ and your Kamiak authentication/configuration are still required. No Node or
 separate Python installation is needed to run this packaged app.
 
 The small source-checkout app in `desktop/` forwards to this build when present.
-Otherwise it can use an installed development Electron runtime. Windows source
-launching requires installing `desktop/shell` dependencies and a suitable Python
-runtime; the new Windows desktop package has not been built or validated.
+Otherwise it can use an installed development Electron runtime. Windows users can use the portable x64 package described below. Source
+launching still requires a suitable Python runtime and shell dependencies.
 
 ## Connect and select inputs
 
@@ -64,7 +63,15 @@ check them before retrying to avoid duplicate jobs.
 ## Jobs, receipts and results
 
 - **Jobs & results → Refresh status** displays Slurm states, elapsed time and exit
-  codes. This is scheduler status, not a numerical indexing progress percentage.
+  codes. Status refreshes automatically every 2 seconds while the app is open; use the
+  checkbox to pause it or **Refresh status** to check immediately. Refresh waits
+  during uploads, downloads and other actions, and stops once all jobs are terminal.
+  The run bar counts successfully completed jobs. Each phase also shows a
+  matching progress bar from the total pattern count and latest cumulative
+  counter per GPU in its Slurm log. Counts update at worker chunk boundaries;
+  they include processed invalid patterns, and 100% matching still requires
+  export and successful scheduler completion. Merge jobs have no pattern counter. The last
+  successful check time is shown; refresh errors leave previous states visible.
 - **Save receipt** downloads a JSON file containing the run folder, job IDs and
   resource settings, without credentials. **Open receipt** restores a run; saved
   completion states are not trusted.
@@ -130,3 +137,40 @@ active project. Native launcher changes require re-signing the
 source app locally. Development checks cover mocked SSH/Slurm commands, local
 API access checks, phase selection and exports. Live Kamiak jobs and Windows
 execution still need validation on their respective systems.
+
+## Windows portable app
+
+Build target: Windows x64 (Windows 10/11). Extract all of
+`Kamiak-DI-Windows-x64.zip`, open the extracted `Kamiak DI-win32-x64` folder,
+and double-click **Kamiak DI.exe**. Keep the entire folder together. Python,
+Electron, the React interface and SHT database are bundled; Python and Node do
+not need to be installed. OpenSSH (including scp) and your configured Kamiak
+opkssh login are still required. This is an unsigned portable app, not an installer.
+GPU indexing continues to run on Kamiak.
+
+To reproduce the package, install the dependencies and build the UI:
+
+```sh
+npm ci --prefix desktop/web
+npm run build --prefix desktop/web
+npm ci --prefix desktop/shell
+```
+
+Download the Windows Python archive from
+[python-build-standalone release 20261124](https://github.com/astral-sh/python-build-standalone/releases/tag/20261124):
+`cpython-3.12.16+20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`.
+The packager verifies its SHA-256 against the release's `SHA256SUMS`:
+`96694b50dcfde13d56e40346ddaa552a9cd650290e9b933cecf83c1d82226960`.
+
+```sh
+node desktop/build_desktop.mjs --windows /path/to/windows-python.tar.gz
+```
+
+Output: `dist/native/Kamiak-DI-Windows-x64.zip`. Packaging works on Linux or
+Windows with Python, Node 24 and tar available. On a managed Linux machine,
+use a writable `XDG_CACHE_HOME` and `NODE_USE_ENV_PROXY=1` if its network requires
+the environment proxy. Windows packaging does not require Wine.
+The **Windows desktop app** GitHub Actions workflow builds the same zip and
+smoke-tests the bundled Python service and React assets on Windows. Run it via
+Actions → Windows desktop app → Run workflow. Native window interactions and
+live cluster access still require a Windows user test.

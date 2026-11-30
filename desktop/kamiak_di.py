@@ -197,6 +197,49 @@ def job_status(user, jobs):
     return found
 
 
+def parse_pattern_progress(text):
+    """Worker counters are cumulative per GPU; sum each GPU's latest value."""
+    total = None
+    workers = {}
+    for line in text.splitlines():
+        match = re.search(r'UP data: .*; run: ([\d,]+) patterns;', line)
+        if match:
+            total = int(match[1].replace(',', ''))
+            workers = {}
+        match = re.search(r'GPU (\d+): completed ([\d,]+) patterns', line)
+        if match:
+            workers[match[1]] = int(match[2].replace(',', ''))
+    if not total:
+        return None
+    completed = min(total, sum(workers.values()))
+    return dict(total=total, completed=completed, percent=round(completed / total * 100, 1),
+                stage='Matching patterns' if workers else 'Preparing dictionary',
+                matching_complete=completed == total)
+
+
+def job_progress(user, jobs):
+    """Return the total and latest counter per GPU without transferring full logs."""
+    ids = [job for job, info in jobs.items() if info['role'].startswith('Phase ')]
+    if any(not re.fullmatch(r'[0-9]+', job) for job in ids):
+        raise ValueError('Invalid job ID for progress monitoring.')
+    if not ids:
+        return {}
+    commands = ['cd "$HOME/kikuchipyCUDA/dictionary-indexing-cuda" || exit 1']
+    extract = shlex.quote('/UP data:.*; run: [0-9,]+ patterns;/ {total=$0; delete workers} /GPU [0-9]+: completed [0-9,]+ patterns/ {workers[$2]=$0} END {print total; for (gpu in workers) print workers[gpu]}')
+    for job in ids:
+        log = f'dictionary-indexing-{job}.log'
+        commands.append(f"printf '\\nKAMIAK_JOB {job}\\n'; if test -r {log}; then awk {extract} {log}; fi")
+    output = ssh_command(user, '; '.join(commands), timeout=15)
+    result = {}
+    for section in re.split(r'(?m)^KAMIAK_JOB ', output)[1:]:
+        job, _, text = section.partition('\n')
+        if job in ids:
+            progress = parse_pattern_progress(text)
+            if progress is not None:
+                result[job] = progress
+    return result
+
+
 def inspect_inputs(ang, up, master_paths, phase_ids):
     """Validate files before uploading without importing the GPU/scientific stack."""
     import struct

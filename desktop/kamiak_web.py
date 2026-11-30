@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from kamiak_di import (ROOT, phases, valid_user, indexing_settings, inspect_inputs,
-                       check_connection, submit, job_status)
+                       check_connection, submit, job_status, job_progress)
 
 ASSETS = Path(__file__).resolve().parent/'web-assets'
 
@@ -57,7 +57,7 @@ class Session:
         self.lock = threading.RLock()
         self.dialogs = dialogs
         self.state = dict(busy=False, operation='', error=None, notice='Ready to connect to Kamiak.',
-                          connected_user=None, run=None, logs=[], validation=None, statuses={},chosen=None,phases={},product='Kamiak DI React')
+                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,chosen=None,phases={},product='Kamiak DI React')
 
     def snapshot(self):
         with self.lock: return copy.deepcopy(self.state)
@@ -144,7 +144,7 @@ class Session:
             if action=='validate': return summary
             if self.state['connected_user']!=user: raise ValueError('Check this username’s connection before submitting.')
             run=dict(schema=2,user=user,folder=None,jobs={},settings=settings,complete=False)
-            self.state.update(run=run,statuses={})
+            self.state.update(run=run,statuses={},status_checked_at=None,pattern_progress={},progress_error=None)
             files=[(ang,'scan.ang'),(up,'scan.up1')]+[(p,f'master{i+1}.sht') for i,p in enumerate(masters)]
             if len(ids)==2: files.append((ROOT/'tools/merge_cobalt.py','merge_cobalt.py'))
             self.log(f'Submitting: {settings["resolution"]:g}°, {settings["gpus"]} GPU(s), {settings["hours"]} hours per phase; NPA {settings["npa"]}')
@@ -164,13 +164,21 @@ class Session:
                 if not re.fullmatch(r'[0-9]+',job) or not isinstance(info,dict) or not re.fullmatch(r'(Phase [0-9]+|Merge)',str(info.get('role',''))): raise ValueError('Invalid receipt job ID or role.')
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
-            self.state.update(run=copy.deepcopy(receipt),statuses={})
+            self.state.update(run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None)
             return 'Receipt restored. Refresh status before downloading.'
         run=self.state['run']
         if not run or not run['jobs']: raise ValueError('Submit a scan or open a run receipt first.')
         statuses=job_status(run['user'],run['jobs'])
         self.state['statuses']=statuses
-        if action=='refresh': return 'Scheduler status refreshed.'
+        self.state['status_checked_at']=time.time()
+        if action=='refresh':
+            try:
+                self.state['pattern_progress']=job_progress(run['user'],run['jobs'])
+                self.state['progress_error']=None
+            except Exception as exc:
+                self.state['pattern_progress']={}
+                self.state['progress_error']='Pattern progress unavailable: '+str(exc)
+            return 'Scheduler status refreshed.'
         if action=='download':
             if not run['complete'] or len(statuses)!=len(run['jobs']) or any(v[0]!='COMPLETED' or v[2]!='0:0' for v in statuses.values()): raise ValueError('All phase and merge jobs must complete successfully before download.')
             destination=Path(data.get('destination',''))
@@ -236,6 +244,12 @@ def make_server(session,port=0):
 
 
 def main():
+    if '--desktop' in sys.argv:
+        server=make_server(Session())
+        print(json.dumps(dict(kamiak_ready=True,port=server.server_port,token=server.token)),flush=True)
+        try: server.serve_forever()
+        finally: server.server_close()
+        return
     import tkinter as tk
     from tkinter import filedialog
     if not (ASSETS/'index.html').exists(): raise RuntimeError('Built interface missing. Run npm ci && npm run build inside desktop/web.')

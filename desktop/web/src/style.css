@@ -8,3 +8,7 @@
 
 /* Compact app layout: controls and job information only. */
 .sidebar nav{margin-top:32px}.main>header{height:54px;justify-content:flex-end}.pageheading{margin-bottom:22px}.pageheading h1{font-size:24px}.columns{display:block;max-width:980px}.sectiontitle{margin-bottom:18px}.card{padding:22px;margin-bottom:16px}.submitbar{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:6px 0 30px}.submitbar>span{font-size:11px;color:#7c8799;line-height:1.7}.submitbar>button{flex-shrink:0}.loginrow{background:transparent;border:0;padding:0;margin-bottom:18px;justify-content:flex-start;gap:18px}.loginrow>span{font-size:11px;color:#7c8799}@media(max-width:760px){.submitbar{align-items:flex-start;flex-direction:column;gap:14px}.submitbar>button{width:100%}.card{padding:18px}}
+
+.jobprogress{margin-bottom:20px}.progressheading{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}.progressheading label{display:flex;align-items:center;gap:8px}.progressheading input{width:auto}.jobprogress progress{width:100%;height:14px;margin-top:16px;accent-color:#3266d5}.jobprogress p{color:#52627a;font-size:14px}.runningprogress{display:block;width:100px;height:6px;margin-top:8px;accent-color:#3266d5}
+
+.patternprogress{display:flex;flex-direction:column;gap:5px;min-width:170px}.patternprogress progress{width:100%;accent-color:#3266d5}.patternprogress small{display:block;max-width:240px;font-size:11px;color:#52627a}

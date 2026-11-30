@@ -1,0 +1,36 @@
+name: Windows desktop app
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix desktop/web
+      - run: npm run build --prefix desktop/web
+      - run: npm ci --prefix desktop/shell
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      - run: node --test desktop/shell/tests/file-dialogs.test.cjs desktop/shell/tests/jobs.test.mjs
+      - run: python -m unittest discover -s tests -p test_web.py -v
+      - name: Download pinned Python runtime
+        shell: pwsh
+        run: |
+          Invoke-WebRequest 'https://github.com/astral-sh/python-build-standalone/releases/download/20261124/cpython-3.12.16+20261124-x86_64-pc-windows-msvc-install_only_stripped.tar.gz' -OutFile windows-python.tar.gz
+      - name: Package portable app (verifies Python SHA-256)
+        run: node desktop/build_desktop.mjs --windows windows-python.tar.gz
+      - name: Test packaged Windows service
+        run: python desktop/test_packaged_service.py "dist/native/Kamiak DI-win32-x64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kamiak-DI-Windows-x64
+          path: dist/native/Kamiak-DI-Windows-x64.zip
+          if-no-files-found: error

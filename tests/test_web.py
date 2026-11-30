@@ -15,6 +15,44 @@ spec=importlib.util.spec_from_file_location('kamiak_web',Path(__file__).parents[
 web=importlib.util.module_from_spec(spec);spec.loader.exec_module(web)
 
 class WebTests(unittest.TestCase):
+    def test_desktop_service_starts_without_a_display_and_shuts_down(self):
+        import os
+        import sys
+        environment = dict(os.environ)
+        environment.pop('DISPLAY', None)
+        process = subprocess.Popen([sys.executable, '-I', str(Path(web.__file__)), '--desktop'],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=environment)
+        try:
+            import threading
+            lines = []
+            reader = threading.Thread(target=lambda: lines.append(process.stdout.readline()), daemon=True)
+            reader.start(); reader.join(timeout=10)
+            self.assertFalse(reader.is_alive(), 'Desktop service did not announce readiness')
+            info = json.loads(lines[0])
+            origin = 'http://127.0.0.1:' + str(info['port'])
+            headers = {'X-Kamiak-Token': info['token'], 'Content-Type': 'application/json'}
+            with urllib.request.urlopen(urllib.request.Request(origin+'/api/state', headers=headers), timeout=3) as response:
+                self.assertEqual(json.load(response)['product'], 'Kamiak DI React')
+            with urllib.request.urlopen(origin+'/', timeout=3) as response:
+                self.assertIn(b'<html', response.read())
+            with urllib.request.urlopen(urllib.request.Request(origin+'/api/shutdown', headers=headers, data=b'{}'), timeout=3):
+                pass
+            self.assertEqual(process.wait(timeout=5), 0)
+        finally:
+            if process.poll() is None: process.kill()
+            process.communicate(timeout=5)
+
+    def test_refresh_records_time_and_restoring_clears_stale_status(self):
+        session=web.Session()
+        receipt=dict(schema=2,user='researcher',folder='kikuchipyCUDA/scans/di-123456abcdef',complete=True,jobs={'123':dict(role='Phase 1')})
+        session.perform('restore',dict(receipt=receipt))
+        with patch.object(web,'job_status',return_value={'123':['RUNNING','00:01','0:0']}), patch.object(web,'job_progress',return_value={}), patch.object(web.time,'time',return_value=1234):
+            session.perform('refresh',{})
+        self.assertEqual(session.snapshot()['status_checked_at'],1234)
+        session.perform('restore',dict(receipt=receipt))
+        self.assertIsNone(session.snapshot()['status_checked_at'])
+        self.assertEqual(session.snapshot()['statuses'],{})
+
     def inputs(self,p):
         (p/'scan.ang').write_text('# Phase 1\n# MaterialName Alpha\n# Phase 3\n# MaterialName Beta\n# GRID: SqrGrid\n0 0 0 0 0 0 0 1\n')
         (p/'scan.up1').write_bytes(struct.pack('<4i',1,4,4,16)+bytes(16))
@@ -69,7 +107,7 @@ class WebTests(unittest.TestCase):
         receipt=dict(schema=2,user='researcher',folder='kikuchipyCUDA/scans/di-123456abcdef',complete=True,jobs={'123':dict(role='Phase 3',state='COMPLETED')})
         session.perform('restore',dict(receipt=receipt))
         self.assertEqual(session.state['statuses'],{})
-        with patch.object(web,'job_status',return_value={'123':['RUNNING','00:01','0:0']}):
+        with patch.object(web,'job_status',return_value={'123':['RUNNING','00:01','0:0']}), patch.object(web,'job_progress',return_value={}):
             with self.assertRaisesRegex(ValueError,'complete successfully'):session.perform('download',{})
         receipt['folder']='../../bad'
         with self.assertRaises(ValueError):session.perform('restore',dict(receipt=receipt))
