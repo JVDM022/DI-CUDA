@@ -19,6 +19,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(script.count('--limit 0 --resolution 1 --npa'), 2)
         self.assertIn('--dependency="afterok:${jobs[0]}:${jobs[1]}"', script)
         self.assertIn('echo "Merge job: ${merge%%;*}"', script)
+        self.assertIn('"$run/submit_two_gpu.slurm"', script)
         self.assertIn('Phase 3 job:', script)
         self.assertNotIn('merge=', app.batch_script(1, [1], False))
 
@@ -57,18 +58,30 @@ class DesktopTests(unittest.TestCase):
     def test_upload_emits_each_job_line_and_stops_on_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp)/'scan.ang';p.write_text('# Phase 1\n# MaterialName Alpha\n# GRID: SqrGrid\n0 0 0 0 0 0 0 1\n')
-            outputs=[b'',b'',b'',b'Phase 1 job: 123\nMerge job: 456\n']
+            outputs=[b'',b'',b'',b'',b'',b'Phase 1 job: 123\nMerge job: 456\n']
             responses=[subprocess.CompletedProcess([],0,o) for o in outputs]
             log=[]
-            with patch.object(app.subprocess,'run',side_effect=responses) as mocked:
+            with patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',side_effect=responses) as mocked:
                 app.submit('researcher',[(p,'scan.ang')],[1],False,log.append, resolution=2.5, gpus=2, hours=6)
                 script = mocked.call_args.kwargs['input'].decode()
                 self.assertIn('--gres=gpu:2 --time=06:00:00', script)
                 self.assertIn('--devices 2 --limit 0 --resolution 2.5', script)
             self.assertIn('Phase 1 job: 123',log)
             self.assertIn('Merge job: 456',log)
-            with patch.object(app.subprocess,'run',return_value=subprocess.CompletedProcess([],1,b'permission denied')):
+            with patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',return_value=subprocess.CompletedProcess([],1,b'permission denied')):
                 with self.assertRaises(RuntimeError): app.submit('researcher',[],[1],False,lambda _:None)
+
+    def test_preflight_checks_modules_and_failure_blocks_upload(self):
+        with patch.object(app.shutil,'which',return_value='/usr/bin/scp'), patch.object(app,'ssh_command',return_value='Ready') as remote:
+            self.assertEqual(app.check_connection('researcher'),'Ready')
+            command=remote.call_args.args[1]
+            self.assertLess(command.index('module load StdEnv'),command.index('module load miniconda3/26.5'))
+            self.assertIn('conda activate',command)
+            self.assertEqual(remote.call_args.kwargs['timeout'],90)
+        with patch.object(app,'check_connection',side_effect=RuntimeError('Module load failed')), patch.object(app.subprocess,'run') as transfer:
+            with self.assertRaisesRegex(RuntimeError,'Module load failed'):
+                app._submit_files('researcher',[],[1],False,lambda _:None)
+            transfer.assert_not_called()
 
     def test_saved_job_status_is_not_trusted_and_partial_jobs_are_visible(self):
         # Exercise UI callbacks with stand-ins, without needing a display.

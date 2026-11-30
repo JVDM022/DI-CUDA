@@ -59,7 +59,7 @@ def batch_script(count, ids, npa, *, resolution=1., gpus=1, hours=2):
              'root="$HOME/kikuchipyCUDA"', 'run="$HOME/$1"', 'jobs=()']
     for i in range(count):
         lines.extend([
-            f'id=$(sbatch --parsable --gres=gpu:{gpus} --time={time_limit} hpc/submit_two_gpu.slurm --patterns "$run/scan.up1" --ang "$run/scan.ang" --master "$run/master{i+1}.sht" --devices {gpus} --limit 0 --resolution {resolution:g}' + (' --npa' if npa else '') + ')',
+            f'id=$(sbatch --parsable --gres=gpu:{gpus} --time={time_limit} "$run/submit_two_gpu.slurm" --patterns "$run/scan.up1" --ang "$run/scan.ang" --master "$run/master{i+1}.sht" --devices {gpus} --limit 0 --resolution {resolution:g}' + (' --npa' if npa else '') + ')',
             'jobs+=("${id%%;*}")', f'echo "Phase {ids[i]} job: ${{id%%;*}}"'])
     if count == 2:
         lines.extend([
@@ -111,6 +111,12 @@ def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2):
 
 def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
+    launcher = ROOT/'hpc/submit_two_gpu.slurm'
+    if not launcher.is_file():
+        raise RuntimeError('The bundled HPC launcher is missing. Reinstall or rebuild Kamiak DI.')
+    log('Checking Kamiak modules and indexing environment before upload…')
+    log(check_connection(user))
+    files = [(launcher, 'submit_two_gpu.slurm')] + list(files)
     host = user + '@kamiak.wsu.edu'
     folder = 'kikuchipyCUDA/scans/di-' + uuid.uuid4().hex[:12]
     remote = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12', host]
@@ -153,13 +159,28 @@ def ssh_command(user, command, timeout=40):
     return result.stdout.strip()
 
 
+REMOTE_PREFLIGHT = r'''set -euo pipefail
+module load StdEnv
+module load miniconda3/26.5
+module load gcc
+module load cuda/12.2.0
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate "$HOME/kikuchipyCUDA/KikuchiPyCUDA"
+command -v sbatch >/dev/null
+command -v mkworkspace >/dev/null
+test -d "$HOME/kikuchipyCUDA/dictionary-indexing-cuda"
+python -c "import emsoft_di, kikuchipy, cupy"
+printf 'Kamiak modules and indexing environment are ready.\n'
+'''
+
+
 def check_connection(user):
     if not shutil.which('scp'):
         raise RuntimeError('SCP is missing. Install the OpenSSH client before uploading.')
-    return ssh_command(user, 'set -e; command -v sbatch >/dev/null; '
-        'test -x "$HOME/kikuchipyCUDA/KikuchiPyCUDA/bin/python"; '
-        'test -f "$HOME/kikuchipyCUDA/dictionary-indexing-cuda/hpc/submit_two_gpu.slurm"; '
-        'printf "Kamiak connection and indexing installation are ready.\\n"')
+    try:
+        return ssh_command(user, 'bash -lc '+shlex.quote(REMOTE_PREFLIGHT), timeout=90)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('Kamiak environment check timed out. Try Check connection again before uploading.') from None
 
 
 def job_status(user, jobs):

@@ -12,6 +12,7 @@
 #SBATCH --output=python-master-index-%j.log
 
 set -euo pipefail
+module load StdEnv
 module load miniconda3/26.5
 module load gcc
 module load cuda/12.2.0

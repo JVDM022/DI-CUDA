@@ -1,12 +1,13 @@
-const {app,BrowserWindow,dialog,shell}=require('electron');
+const {app,BrowserWindow,dialog,shell,ipcMain}=require('electron');
 const {spawn}=require('node:child_process');
 const path=require('node:path');
 const fs=require('node:fs');
 const http=require('node:http');
-let window,backend,port,token,closing=false;
+const {registerFileDialogs}=require('./file-dialogs.cjs');
+let window,backend,port,token,closing=false,fileDialogs;
 const lock=app.requestSingleInstanceLock();
 if(!lock){app.quit();}else{
- app.on('second-instance',()=>{if(window){if(window.isMinimized())window.restore();window.show();window.focus();}});
+ app.on('second-instance',()=>{if(window){if(fileDialogs?.isOpen()){app.focus({steal:true});return;}if(window.isMinimized())window.restore();window.show();window.focus();}});
  app.whenReady().then(start).catch(fail);
 }
 function fail(error){dialog.showErrorBox('Kamiak DI could not start',String(error));if(backend)backend.kill();app.exit(1);}
@@ -20,8 +21,9 @@ async function start(){
  const python=candidates.find(p=>fs.existsSync(p));
  if(!python)throw Error('Python runtime is missing. Use the packaged Kamiak DI application.');
  const script=path.join(base,'desktop','kamiak_web.py');
- window=new BrowserWindow({width:1380,height:940,minWidth:980,minHeight:700,title:'Kamiak DI',backgroundColor:'#f5f7fa',show:false,autoHideMenuBar:true,webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true}});
- await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<html><body style="font:16px -apple-system,sans-serif;background:#f5f7fa;color:#435778;display:grid;place-items:center;height:90vh"><div><h1>Kamiak DI</h1><p>Opening your research workspace…</p></div></body></html>'));
+ window=new BrowserWindow({width:1380,height:940,minWidth:980,minHeight:700,title:'Kamiak DI',backgroundColor:'#f5f7fa',show:false,autoHideMenuBar:true,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true}});
+ fileDialogs=registerFileDialogs({ipcMain,dialog,app,getWindow:()=>window,getOrigin:()=>port?'http://127.0.0.1:'+port:null,masterDirectory:path.join(base,'SHTdatabase-master','EBSD')});
+ await window.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent('<html><body style="font:16px -apple-system,sans-serif;background:#f5f7fa;color:#435778;display:grid;place-items:center;height:90vh"><div><h1>Kamiak DI</h1><p>Starting Kamiak DI…</p></div></body></html>'));
  window.show();
  let ready=false,buffer='',errors='';
  backend=spawn(python,['-I',script,'--desktop'],{cwd:base,env:{...process.env,PYTHONUNBUFFERED:'1',PATH:path.dirname(python)+path.delimiter+(process.env.PATH||'/usr/bin:/bin:/usr/sbin:/sbin')},stdio:['ignore','pipe','pipe'],windowsHide:true});
@@ -33,9 +35,9 @@ async function start(){
  window.webContents.on('will-navigate',(event,url)=>{if(new URL(url).origin!==origin)event.preventDefault();});
  await window.loadURL(origin+'/#'+token);window.focus();}}catch(e){fail(e);}}}});
  backend.on('exit',code=>{clearTimeout(timeout);if(!closing){if(ready){closing=true;app.quit();}else fail(Error('Local service exited: '+code+'\n'+errors.slice(-3000)));}});
- window.on('close',event=>{if(closing)return;event.preventDefault();if(!ready){closing=true;if(backend)backend.kill();app.quit();return;}
+ window.on('close',event=>{if(closing)return;event.preventDefault();if(fileDialogs?.isOpen()){app.focus({steal:true});return;}if(!ready){closing=true;if(backend)backend.kill();app.quit();return;}
  request('state').then(state=>{if(state.busy){dialog.showMessageBox(window,{type:'info',message:'An action is still in progress.',detail:'Wait for the upload, download or file selection to finish before closing.'});return;}closing=true;request('shutdown','POST').catch(()=>{}).finally(()=>app.quit());}).catch(()=>{closing=true;app.quit();});});
- app.on('activate',()=>{if(window){window.show();window.focus();}});
+ app.on('activate',()=>{if(window&&!fileDialogs?.isOpen()){window.show();window.focus();}});
 }
 app.on('will-quit',()=>{if(backend)backend.kill();});
 app.on('window-all-closed',()=>{if(closing)app.quit();});

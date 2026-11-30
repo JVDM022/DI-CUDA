@@ -10,6 +10,7 @@ mkdir -p "$release"
 exec 9>"$release/setup.lock"
 flock 9
 [[ -e "$release/ready" ]] && exit 0
+module load StdEnv
 module load miniconda3/26.5
 source "$(conda info --base)/etc/profile.d/conda.sh"
 test "$(sha256sum "$archive" | cut -d' ' -f1)" = "${release##*/}"

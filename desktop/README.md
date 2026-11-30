@@ -24,10 +24,14 @@ runtime; the new Windows desktop package has not been built or validated.
    five minutes, reports missing tools, failed sign-ins and timeouts, and never
    writes authentication output or credentials into the activity log.
 2. Enter your Kamiak username and choose **Check connection**. The app verifies
-   SSH, Slurm, the remote environment at `~/kikuchipyCUDA/KikuchiPyCUDA` and the
-   launcher under `~/kikuchipyCUDA/dictionary-indexing-cuda`. It does not install
-   or update the remote backend. See the [HPC guide](../docs/HPC_GUIDE.md).
-3. Browse for ANG and UP1 inputs. You can also paste full local paths. Use
+   SSH, Slurm, the remote environment at `~/kikuchipyCUDA/KikuchiPyCUDA` and the installed source folder under `~/kikuchipyCUDA/dictionary-indexing-cuda`.
+   It also loads `StdEnv`, Miniconda, GCC and CUDA, activates the indexing
+   environment and checks its imports. The same check is repeated before upload.
+   Every run uploads the app’s corrected Slurm launcher into its own scan folder
+   and submits that copy, so an outdated cluster launcher is not reused. The
+   installed scientific backend is not replaced. See the [HPC guide](../docs/HPC_GUIDE.md).
+3. Browse for ANG and UP1 inputs. Native desktop file choosers open in front of
+   Kamiak DI as independent, movable windows rather than fixed sheets. You can also paste full local paths. Use
    **Read phases from ANG header** after entering an ANG path manually.
 4. Assign the first ANG phase and its phase- and voltage-matched SHT master.
    **Phase 2 is optional:** leave its master empty to run one phase, or choose a

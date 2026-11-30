@@ -44,6 +44,7 @@ explicit `--patterns`, `--master`, and `--ang` paths. See `--help` for all optio
 On Kamiak, from your cloned repository:
 
 ```bash
+module load StdEnv
 module load miniconda3/26.5
 source "$(conda info --base)/etc/profile.d/conda.sh"
 conda env create --prefix "$HOME/kikuchipyCUDA/KikuchiPyCUDA" -f environment.yml
@@ -107,6 +108,7 @@ For GPU validation, request a compute-node allocation:
 ```bash
 srun --partition=camas --nodes=1 --ntasks=1 --gres=gpu:2 \
   --cpus-per-task=8 --mem=32G --time=00:15:00 --pty bash
+module load StdEnv
 module load miniconda3/26.5
 module load gcc
 module load cuda/12.2.0
