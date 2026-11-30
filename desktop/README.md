@@ -111,8 +111,8 @@ node desktop/build_desktop.mjs /path/to/di-aarch64-apple-darwin.tar.gz
 ```
 
 This packages the desktop shell, Python backend/runtime, compiled React interface,
-merge helper and SHT database. The existing `build_portable.py` remains the legacy
-Tk-package builder. It is separate from the new native React package.
+merge helper and SHT database. `build_desktop.mjs` is the maintained native
+React desktop packager.
 
 React source is in `desktop/web/`; compiled `desktop/web-assets/` must be committed
 alongside source changes. The previous Tk interface remains available as a
@@ -124,8 +124,9 @@ The native source-checkout Mac launcher is built with:
 cc -O2 -arch arm64 -arch x86_64 desktop/macos_launcher.c -o 'desktop/Kamiak DI.app/Contents/MacOS/KamiakDI'
 ```
 
-The older Kamiak portable packages have not been rebuilt. The new React desktop
-package is separate under `dist/native/`. Native launcher changes require re-signing the
+The current native React desktop package is under `dist/native/`. Obsolete Tk
+packages and their unused packaging/setup scripts have been removed from the
+active project. Native launcher changes require re-signing the
 source app locally. Development checks cover mocked SSH/Slurm commands, local
 API access checks, phase selection and exports. Live Kamiak jobs and Windows
 execution still need validation on their respective systems.

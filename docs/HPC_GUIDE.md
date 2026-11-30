@@ -561,18 +561,12 @@ The H5 holds both scores and the winning phase ID in ANG row order. Exact
 ties and invalid matches are unindexed. Single-phase ANG files can also be
 submitted by clearing **Compare two phases**.
 
-Portable desktop builds bundle Python, Tk, the merge helper, and the 600 SHT
-masters. On Apple silicon, copy Kamiak DI.app from the disk image to Applications.
-On Windows x64, extract the entire ZIP and launch Kamiak DI.exe from its folder.
-Both use the operating system's SSH and SCP clients and your existing Kamiak login.
-The app submits to the installed Kamiak pipeline; GPU matching runs on the cluster.
+The current Apple-silicon desktop build bundles Electron, Python/Tk, the merge
+helper and SHT database under `dist/native/`. It uses the operating system's SSH
+and SCP clients and your existing Kamiak login. GPU matching runs on the cluster.
+The old Tk-only Mac and Windows packages and their legacy build scripts are no
+longer part of the active project. The native React Windows package has not been
+built or validated.
 
-To rebuild the archives with Python 3.12 or newer, download the target
-`install_only_stripped.tar.gz` asset from the [20261110 python-build-standalone release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261110).
-Use CPython 3.12.16 and target `aarch64-apple-darwin` or
-`x86_64-pc-windows-msvc`. The packager checks the pinned SHA-256 digest.
-
-```sh
-python3 desktop/build_portable.py mac /path/to/mac-runtime.tar.gz dist
-python3 desktop/build_portable.py windows /path/to/windows-runtime.tar.gz dist
-```
+See [desktop setup and native build instructions](../desktop/README.md) for the
+maintained `desktop/build_desktop.mjs` workflow.

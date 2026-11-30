@@ -33,7 +33,7 @@ See [desktop setup and usage](desktop/README.md) for details.
 | [desktop/](desktop/README.md) | Kamiak DI interface, launchers and submission helpers |
 | [docs/](docs/README.md) | HPC setup, indexing workflow, API reference and reference figures |
 | [examples/](examples/README.md) | Aluminium comparison image, crystal inputs and matching example |
-| [dist/](dist/README.md) | Existing local Kamiak packages, grouped by platform; excluded from Git |
+| [dist/](dist/README.md) | Current native React desktop build; excluded from Git |
 | `src/emsoft_di/` | GPU matching, projection, master readers and HPC pipeline |
 | `tests/` | Numerical and HPC workflow tests |
 | `hpc/` | Cluster job scripts |
