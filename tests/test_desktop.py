@@ -13,6 +13,14 @@ SPEC.loader.exec_module(app)
 
 
 class DesktopTests(unittest.TestCase):
+    def test_ram_request_is_validated_and_applies_to_each_phase(self):
+        script = app.batch_script(2, [1, 2], False, memory_gb=256)
+        self.assertEqual(script.count('--mem=256G'), 2)
+        self.assertIn('--mem=8G', script)  # CPU merge keeps its own allocation.
+        for value in [0, 15, 513, 128.5, 'bad', float('nan'), None]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                app.batch_script(1, [1], False, memory_gb=value)
+
     def test_batch_preserves_indexing_settings_and_records_merge(self):
         script = app.batch_script(2, [1, 3], True)
         subprocess.run(['bash', '-n'], input=script, text=True, check=True)
@@ -26,7 +34,7 @@ class DesktopTests(unittest.TestCase):
     def test_custom_angle_gpu_and_walltime_reach_slurm_and_indexer(self):
         script = app.batch_script(2, [1, 2], False, resolution=2.5, gpus=2, hours=30)
         subprocess.run(['bash', '-n'], input=script, text=True, check=True)
-        self.assertEqual(script.count('--gres=gpu:2 --time=1-06:00:00'), 2)
+        self.assertEqual(script.count('--gres=gpu:2 --mem=128G --time=1-06:00:00'), 2)
         self.assertEqual(script.count('--devices 2 --limit 0 --resolution 2.5'), 2)
         self.assertNotIn('--npa', script)
         for values in [(0,1,2), (float('nan'),1,2), (1,3,2), (1,1,0), (1,1,2.5), (1,1,169), ('1; bad',1,2)]:
@@ -64,7 +72,7 @@ class DesktopTests(unittest.TestCase):
             with patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',side_effect=responses) as mocked:
                 app.submit('researcher',[(p,'scan.ang')],[1],False,log.append, resolution=2.5, gpus=2, hours=6)
                 script = mocked.call_args.kwargs['input'].decode()
-                self.assertIn('--gres=gpu:2 --time=06:00:00', script)
+                self.assertIn('--gres=gpu:2 --mem=128G --time=06:00:00', script)
                 self.assertIn('--devices 2 --limit 0 --resolution 2.5', script)
             self.assertIn('Phase 1 job: 123',log)
             self.assertIn('Merge job: 456',log)

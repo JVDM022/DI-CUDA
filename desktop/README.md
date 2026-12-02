@@ -46,7 +46,8 @@ and merge per-phase matches using the selected original phase IDs.
 
 ## Resources and submission
 
-Set **Sampling angle** (0.1–30°), **GPUs per phase** (1 or 2), and **Time limit**
+Set **RAM per phase** (16–512 GB of system RAM; default 128 GB),
+then **Sampling angle** (0.1–30°), **GPUs per phase** (1 or 2), and **Time limit**
 (1–168 whole hours per phase). Defaults are 1°, one GPU and two hours. Smaller
 angles create denser dictionaries; they are not a guarantee of angular accuracy.
 Kamiak partition/allocation limits can reject requests. Two-phase runs request
@@ -174,3 +175,20 @@ The **Windows desktop app** GitHub Actions workflow builds the same zip and
 smoke-tests the bundled Python service and React assets on Windows. Run it via
 Actions → Windows desktop app → Run workflow. Native window interactions and
 live cluster access still require a Windows user test.
+
+## Out-of-memory jobs
+
+`OUT_OF_MEMORY` is a failed system-RAM allocation, separate from GPU VRAM.
+The React interface now sends an explicit `--mem` request for each phase and
+records it in the run receipt. Increasing RAM can reduce available nodes or
+increase queue time; 128 GB is not a guarantee for every scan.
+
+These settings affect newly submitted jobs. Updating source does not update an
+already installed native app or jobs already queued on Kamiak: rebuild/install
+the app and update queued jobs separately. Older receipts remain readable.
+
+Do not submit an entire two-phase run again just to replace one failed phase.
+Keep the other phase, submit a replacement for the failed phase, and create a
+replacement merge using both the updated dependency and updated result path.
+See [recovery instructions](../docs/OOM_RECOVERY.md). Matching shards are retained,
+but the current pipeline does not support automatic resume.

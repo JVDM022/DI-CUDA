@@ -51,15 +51,26 @@ def indexing_settings(resolution=1., gpus=1, hours=2):
     return resolution, int(gpu_value), int(hour_value)
 
 
-def batch_script(count, ids, npa, *, resolution=1., gpus=1, hours=2):
+def memory_setting(value=128):
+    try:
+        memory = float(value)
+        if not math.isfinite(memory) or not memory.is_integer() or not 16 <= memory <= 512:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError('RAM per phase must be a whole number from 16 to 512 GB.') from None
+    return int(memory)
+
+
+def batch_script(count, ids, npa, *, resolution=1., gpus=1, hours=2, memory_gb=128):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
+    memory_gb = memory_setting(memory_gb)
     days, remainder = divmod(hours, 24)
     time_limit = (f'{days}-' if days else '') + f'{remainder:02d}:00:00'
     lines = ['set -euo pipefail', 'cd "$HOME/kikuchipyCUDA/dictionary-indexing-cuda"',
              'root="$HOME/kikuchipyCUDA"', 'run="$HOME/$1"', 'jobs=()']
     for i in range(count):
         lines.extend([
-            f'id=$(sbatch --parsable --gres=gpu:{gpus} --time={time_limit} "$run/submit_two_gpu.slurm" --patterns "$run/scan.up1" --ang "$run/scan.ang" --master "$run/master{i+1}.sht" --devices {gpus} --limit 0 --resolution {resolution:g}' + (' --npa' if npa else '') + ')',
+            f'id=$(sbatch --parsable --gres=gpu:{gpus} --mem={memory_gb}G --time={time_limit} "$run/submit_two_gpu.slurm" --patterns "$run/scan.up1" --ang "$run/scan.ang" --master "$run/master{i+1}.sht" --devices {gpus} --limit 0 --resolution {resolution:g}' + (' --npa' if npa else '') + ')',
             'jobs+=("${id%%;*}")', f'echo "Phase {ids[i]} job: ${{id%%;*}}"'])
     if count == 2:
         lines.extend([
@@ -95,7 +106,7 @@ def single_phase_ang(source, destination, phase_id):
                 out.write(' '.join(fields)+'\n')
 
 
-def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2):
+def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128):
     # Preserve an explicit single-phase assignment even with a multiphase source ANG.
     if len(ids)==1:
         with tempfile.TemporaryDirectory(prefix='kamiak-single-phase-') as temporary:
@@ -105,12 +116,13 @@ def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2):
                     selected=Path(temporary)/'scan.ang'
                     single_phase_ang(source,selected,ids[0]); source=selected
                 prepared.append((source,name))
-            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours)
-    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours)
+            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb)
+    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb)
 
 
-def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2):
+def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
+    memory_gb = memory_setting(memory_gb)
     launcher = ROOT/'hpc/submit_two_gpu.slurm'
     if not launcher.is_file():
         raise RuntimeError('The bundled HPC launcher is missing. Reinstall or rebuild Kamiak DI.')
@@ -135,7 +147,7 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2)
         log(f'Uploading {source.name} as {name} …')
         run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'])
         run(remote + [f'test "$(stat -c %s {folder}/{name})" = {source.stat().st_size}'])
-    run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours).encode("utf-8"))
+    run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
 
 
 

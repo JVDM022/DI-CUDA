@@ -87,6 +87,12 @@ class WebTests(unittest.TestCase):
             p=Path(tmp);data=self.inputs(p);session=web.Session()
             result=session.selection(data)
             self.assertEqual(result[1],[3]);self.assertEqual(result[5]['gpus'],2)
+            self.assertEqual(result[5]['memory_gb'],128)
+            data['memory_gb']=256
+            self.assertEqual(session.selection(data)[5]['memory_gb'],256)
+            data['memory_gb']='invalid'
+            with self.assertRaises(ValueError):session.selection(data)
+            data['memory_gb']=128
             data.update(ids=[1,3],masters=[str(p/'a.sht'),str(p/'b.sht')])
             self.assertEqual(session.selection(data)[1],[1,3])
             data['ids']=[1,1]
@@ -96,7 +102,7 @@ class WebTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             data=self.inputs(Path(tmp));session=web.Session();session.state['connected_user']='researcher'
             def submit(user,files,ids,npa,log,**settings):
-                self.assertEqual(settings,dict(resolution=2.5,gpus=2,hours=6))
+                self.assertEqual(settings,dict(resolution=2.5,gpus=2,hours=6,memory_gb=128))
                 log('Run folder: ~/kikuchipyCUDA/scans/di-123456abcdef');log('Phase 3 job: 123')
             with patch.object(web,'submit',side_effect=submit): session.perform('submit',data)
             self.assertTrue(session.state['run']['complete'])

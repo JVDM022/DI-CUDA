@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from kamiak_di import (ROOT, phases, valid_user, indexing_settings, inspect_inputs,
-                       check_connection, submit, job_status, job_progress)
+                       check_connection, submit, job_status, job_progress, memory_setting)
 
 ASSETS = Path(__file__).resolve().parent/'web-assets'
 
@@ -90,7 +90,7 @@ class Session:
         ang, up = Path(data.get('ang','')), Path(data.get('up',''))
         resolution,gpus,hours = indexing_settings(data.get('resolution',1),data.get('gpus',1),data.get('hours',2))
         summary = inspect_inputs(ang,up,masters,ids)
-        return user,ids,ang,up,masters,dict(resolution=resolution,gpus=gpus,hours=hours,npa=bool(data.get('npa',True))),summary
+        return user,ids,ang,up,masters,dict(resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_setting(data.get('memory_gb',128)),npa=bool(data.get('npa',True))),summary
 
     def begin(self, action, data):
         if action not in ('login','connect','browse','phases','validate','submit','refresh','download','restore','clear'):
@@ -147,8 +147,8 @@ class Session:
             self.state.update(run=run,statuses={},status_checked_at=None,pattern_progress={},progress_error=None)
             files=[(ang,'scan.ang'),(up,'scan.up1')]+[(p,f'master{i+1}.sht') for i,p in enumerate(masters)]
             if len(ids)==2: files.append((ROOT/'tools/merge_cobalt.py','merge_cobalt.py'))
-            self.log(f'Submitting: {settings["resolution"]:g}°, {settings["gpus"]} GPU(s), {settings["hours"]} hours per phase; NPA {settings["npa"]}')
-            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'])
+            self.log(f'Submitting: {settings["resolution"]:g}°, {settings["gpus"]} GPU(s), {settings["hours"]} hours, {settings["memory_gb"]} GB RAM per phase; NPA {settings["npa"]}')
+            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'],memory_gb=settings['memory_gb'])
             if len(run['jobs']) != len(ids)+(1 if len(ids)==2 else 0): raise RuntimeError('Not all job IDs were received. Accepted jobs remain on Kamiak; inspect the activity log before retrying.')
             run['complete']=True
             return 'Jobs submitted. Save your receipt and refresh status to follow this run.'
