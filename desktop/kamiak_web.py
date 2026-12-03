@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from kamiak_di import (ROOT, phases, valid_user, indexing_settings, inspect_inputs,
-                       check_connection, submit, job_status, job_progress, memory_setting)
+                       check_connection, submit, job_status, job_progress, memory_setting, estimate_memory, memory_snapshot)
 
 ASSETS = Path(__file__).resolve().parent/'web-assets'
 
@@ -57,7 +57,7 @@ class Session:
         self.lock = threading.RLock()
         self.dialogs = dialogs
         self.state = dict(busy=False, operation='', error=None, notice='Ready to connect to Kamiak.',
-                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,chosen=None,phases={},product='Kamiak DI React')
+                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,chosen=None,phases={},product='Kamiak DI React')
 
     def snapshot(self):
         with self.lock: return copy.deepcopy(self.state)
@@ -69,9 +69,29 @@ class Session:
             run = self.state['run']
             if not run: return
             if text.startswith('Run folder: ~/'): run['folder'] = text.split('~/',1)[1]
+            self.persist_run()
             match = re.fullmatch(r'(Phase (\d+) job|Merge job): (\d+)', text)
             if match:
                 run['jobs'][match[3]] = dict(role='Merge' if match[1]=='Merge job' else 'Phase '+match[2])
+                self.persist_run()
+
+    def persist_run(self):
+        run = self.state['run']
+        if not run or not run.get('managed_memory') or not run.get('folder'):
+            return
+        try:
+            directory = Path.home()/'.kamiak-di'/'runs'
+            directory.mkdir(parents=True,exist_ok=True)
+            destination = directory/(Path(run['folder']).name+'.json')
+            temporary = destination.with_suffix('.tmp')
+            with temporary.open('w') as stream:
+                json.dump(run,stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary,destination)
+            self.state['receipt_path']=str(destination)
+        except OSError:
+            self.state['receipt_warning']='Could not save the receipt automatically. Use Save receipt to keep replacement job IDs.'
 
     def choose(self, kind):
         if not self.dialogs: raise ValueError('Native file chooser unavailable; paste a local path instead.')
@@ -90,7 +110,19 @@ class Session:
         ang, up = Path(data.get('ang','')), Path(data.get('up',''))
         resolution,gpus,hours = indexing_settings(data.get('resolution',1),data.get('gpus',1),data.get('hours',2))
         summary = inspect_inputs(ang,up,masters,ids)
-        return user,ids,ang,up,masters,dict(resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_setting(data.get('memory_gb',128)),npa=bool(data.get('npa',True))),summary
+        settings = dict(resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_setting(data.get('memory_gb',128)),npa=bool(data.get('npa',True)))
+        self.state['memory_estimate']=estimate_memory(up,gpus,settings['npa'],resolution)
+        if data.get('managed_memory') is True:
+            ceiling = memory_setting(data.get('memory_ceiling_gb',256))
+            retries = data.get('memory_retries',1)
+            if type(retries) is not int or not 0 <= retries <= 2:
+                raise ValueError('Choose zero, one or two memory retries.')
+            if data.get('auto_memory') is True:
+                settings['memory_gb']=self.state['memory_estimate']['recommended_gb']
+            if settings['memory_gb'] > ceiling:
+                raise ValueError(f"Estimated/requested RAM is {settings['memory_gb']} GB, above the approved {ceiling} GB ceiling. Increase the ceiling or reduce the workload.")
+            settings['memory_policy']=dict(ceiling_gb=ceiling,retry_limit=retries)
+        return user,ids,ang,up,masters,settings,summary
 
     def begin(self, action, data):
         if action not in ('login','connect','browse','phases','validate','submit','refresh','download','restore','clear'):
@@ -143,14 +175,15 @@ class Session:
             self.state['validation']=summary
             if action=='validate': return summary
             if self.state['connected_user']!=user: raise ValueError('Check this username’s connection before submitting.')
-            run=dict(schema=2,user=user,folder=None,jobs={},settings=settings,complete=False)
-            self.state.update(run=run,statuses={},status_checked_at=None,pattern_progress={},progress_error=None)
+            run=dict(schema=2,user=user,folder=None,jobs={},settings=settings,complete=False,managed_memory='memory_policy' in settings)
+            self.state.update(run=run,statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
             files=[(ang,'scan.ang'),(up,'scan.up1')]+[(p,f'master{i+1}.sht') for i,p in enumerate(masters)]
             if len(ids)==2: files.append((ROOT/'tools/merge_cobalt.py','merge_cobalt.py'))
             self.log(f'Submitting: {settings["resolution"]:g}°, {settings["gpus"]} GPU(s), {settings["hours"]} hours, {settings["memory_gb"]} GB RAM per phase; NPA {settings["npa"]}')
-            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'],memory_gb=settings['memory_gb'])
+            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'],memory_gb=settings['memory_gb'],**({'memory_policy':settings['memory_policy']} if 'memory_policy' in settings else {}))
             if len(run['jobs']) != len(ids)+(1 if len(ids)==2 else 0): raise RuntimeError('Not all job IDs were received. Accepted jobs remain on Kamiak; inspect the activity log before retrying.')
             run['complete']=True
+            self.persist_run()
             return 'Jobs submitted. Save your receipt and refresh status to follow this run.'
         if action=='restore':
             receipt=data.get('receipt',{})
@@ -158,17 +191,26 @@ class Session:
             valid_user(receipt.get('user',''))
             if not re.fullmatch(r'kikuchipyCUDA/scans/di-[a-f0-9]{12}',str(receipt.get('folder',''))): raise ValueError('Invalid receipt run folder.')
             jobs=receipt.get('jobs',{})
-            if not isinstance(jobs,dict) or not 1<=len(jobs)<=3 or type(receipt.get('complete')) is not bool: raise ValueError('Invalid receipt job data.')
+            if not isinstance(jobs,dict) or not (0 if receipt.get('managed_memory') is True else 1)<=len(jobs)<=3 or type(receipt.get('complete')) is not bool: raise ValueError('Invalid receipt job data.')
             roles=[]
             for job,info in jobs.items():
                 if not re.fullmatch(r'[0-9]+',job) or not isinstance(info,dict) or not re.fullmatch(r'(Phase [0-9]+|Merge)',str(info.get('role',''))): raise ValueError('Invalid receipt job ID or role.')
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
-            self.state.update(run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None)
+            self.state.update(run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
             return 'Receipt restored. Refresh status before downloading.'
         run=self.state['run']
-        if not run or not run['jobs']: raise ValueError('Submit a scan or open a run receipt first.')
-        statuses=job_status(run['user'],run['jobs'])
+        if not run or (not run['jobs'] and not run.get('managed_memory')): raise ValueError('Submit a scan or open a run receipt first.')
+        if action=='refresh' and run.get('managed_memory') is True:
+            managed=memory_snapshot(run['user'],run['folder'])
+            run['jobs']=managed['jobs']
+            run['complete']=managed['complete']
+            run['history']=managed.get('history',[])
+            run['memory_events']=managed.get('events',[])
+            run['recovery_error']=managed.get('error')
+            self.state['memory']=managed.get('memory',{})
+            self.persist_run()
+        statuses=job_status(run['user'],run['jobs']) if run['jobs'] else {}
         self.state['statuses']=statuses
         self.state['status_checked_at']=time.time()
         if action=='refresh':

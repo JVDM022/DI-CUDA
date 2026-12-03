@@ -18,9 +18,10 @@ const stage=await fs.mkdtemp(path.join(os.tmpdir(),'kamiak-desktop-'));
 try{
  for(const name of ['main.cjs','preload.cjs','file-dialogs.cjs','package.json'])await fs.copyFile(path.join(desktop,'shell',name),path.join(stage,name));
  const payload=path.join(stage,'payload');await fs.mkdir(path.join(payload,'desktop'),{recursive:true});
- for(const name of ['kamiak_di.py','kamiak_web.py'])await fs.copyFile(path.join(desktop,name),path.join(payload,'desktop',name));
+ for(const name of ['kamiak_di.py','kamiak_web.py','memory_control.py'])await fs.copyFile(path.join(desktop,name),path.join(payload,'desktop',name));
  await fs.cp(path.join(desktop,'web-assets'),path.join(payload,'desktop','web-assets'),{recursive:true});
  await fs.mkdir(path.join(payload,'hpc'),{recursive:true});await fs.copyFile(path.join(root,'hpc/submit_two_gpu.slurm'),path.join(payload,'hpc/submit_two_gpu.slurm'));
+ await fs.copyFile(path.join(root,'hpc/memory_monitor.py'),path.join(payload,'hpc/memory_monitor.py'));
  await fs.mkdir(path.join(payload,'tools'),{recursive:true});await fs.copyFile(path.join(root,'tools/merge_cobalt.py'),path.join(payload,'tools/merge_cobalt.py'));
  await fs.cp(path.join(root,'SHTdatabase-master'),path.join(payload,'SHTdatabase-master'),{recursive:true,filter:src=>!src.includes('/.git/')&&!src.endsWith('/.git')});
  for(const name of ['LICENSE'])await fs.copyFile(path.join(root,name),path.join(payload,name));

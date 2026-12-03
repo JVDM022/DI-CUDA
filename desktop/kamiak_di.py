@@ -61,6 +61,34 @@ def memory_setting(value=128):
     return int(memory)
 
 
+def estimate_memory(up, gpus=1, npa=True, resolution=1.):
+    """Conservative scan-based heuristic; dictionary size is not known locally."""
+    import struct
+    up = Path(up)
+    with up.open('rb') as stream:
+        version, width, height, offset = struct.unpack('<4i',stream.read(16))
+    pixels = width*height
+    payload = up.stat().st_size-offset
+    if version not in (1,2,3,4) or pixels<=0 or payload<=0 or payload%pixels:
+        raise ValueError('Cannot estimate RAM from an invalid UP1 file')
+    count = payload//pixels
+    # Float working equivalent + NPA mapping/results; allow 50% scratch overhead.
+    scan_bytes = count*(pixels*4 + (72 if npa else 0) + 20*12)
+    batch_bytes = gpus*256*(9 if npa else 1)*pixels*12
+    # Unknown dictionary allocation gets a reserve, not a claimed precise size.
+    reserve_gb = gpus*(32 if resolution<1 else 16)
+    estimated = math.ceil((1.5*(scan_bytes+batch_bytes)/2**30+16+reserve_gb)/16)*16
+    return dict(recommended_gb=max(32,estimated),patterns=count,width=width,height=height,
+                basis='Scan working arrays, NPA/results, 50% scratch margin and dictionary reserve. Heuristic; dense dictionaries can require more RAM.')
+
+
+def memory_snapshot(user, folder):
+    if not re.fullmatch(r'kikuchipyCUDA/scans/di-[a-f0-9]{12}',str(folder)):
+        raise ValueError('Invalid managed run folder')
+    command = '"$HOME/kikuchipyCUDA/KikuchiPyCUDA/bin/python" "$HOME/'+folder+'/memory_control.py"'
+    return json.loads(ssh_command(user,command,timeout=150))
+
+
 def batch_script(count, ids, npa, *, resolution=1., gpus=1, hours=2, memory_gb=128):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
     memory_gb = memory_setting(memory_gb)
@@ -106,7 +134,7 @@ def single_phase_ang(source, destination, phase_id):
                 out.write(' '.join(fields)+'\n')
 
 
-def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128):
+def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None):
     # Preserve an explicit single-phase assignment even with a multiphase source ANG.
     if len(ids)==1:
         with tempfile.TemporaryDirectory(prefix='kamiak-single-phase-') as temporary:
@@ -116,11 +144,11 @@ def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory
                     selected=Path(temporary)/'scan.ang'
                     single_phase_ang(source,selected,ids[0]); source=selected
                 prepared.append((source,name))
-            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb)
-    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb)
+            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy)
+    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy)
 
 
-def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128):
+def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
     memory_gb = memory_setting(memory_gb)
     launcher = ROOT/'hpc/submit_two_gpu.slurm'
@@ -141,13 +169,29 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
                 log(line)
         if result.returncode:
             raise RuntimeError(f'{args[0]} exited with status {result.returncode}')
+        return output
     run(remote + [f'mkdir -p {folder}'])
     log(f'Run folder: ~/{folder}')
     for source, name in files:
         log(f'Uploading {source.name} as {name} …')
         run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'])
         run(remote + [f'test "$(stat -c %s {folder}/{name})" = {source.stat().st_size}'])
-    run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
+    if memory_policy is not None:
+        config = dict(ids=ids,npa=npa,resolution=resolution,gpus=gpus,hours=hours,
+                      memory_gb=memory_gb,**memory_policy)
+        with tempfile.TemporaryDirectory(prefix='kamiak-memory-') as temporary:
+            manifest = Path(temporary)/'memory_config.json'
+            manifest.write_text(json.dumps(config))
+            for source, name in [(ROOT/'desktop/memory_control.py','memory_control.py'),
+                                 (ROOT/'hpc/memory_monitor.py','memory_monitor.py'),(manifest,'memory_config.json')]:
+                run(['scp','-B','-o','ConnectTimeout=12',str(source),f'{host}:{folder}/{name}'])
+        result = memory_snapshot(user,folder)
+        for job, info in result['jobs'].items():
+            log(f"{info['role']} job: {job}")
+        if result.get('error'):
+            raise RuntimeError(result['error'])
+    else:
+        run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
 
 
 
@@ -200,10 +244,10 @@ def job_status(user, jobs):
     if not ids or any(not re.fullmatch(r'[0-9]+', x) for x in ids):
         raise ValueError('No valid job IDs to check.')
     joined = ','.join(ids)
-    output = ssh_command(user, f'sacct -n -P -j {joined} --format=JobIDRaw,State,Elapsed,ExitCode')
+    output = ssh_command(user, f'sacct -n -P -j {joined} --format=JobIDRaw,State%30,Elapsed,ExitCode')
     found = {}
     for line in output.splitlines():
-        fields = line.split('|')
+        fields = [field.strip() for field in line.split('|')]
         if len(fields) >= 4 and fields[0] in ids:
             found[fields[0]] = fields[1:4]
     return found

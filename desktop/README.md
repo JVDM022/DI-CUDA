@@ -46,7 +46,8 @@ and merge per-phase matches using the selected original phase IDs.
 
 ## Resources and submission
 
-Set **RAM per phase** (16–512 GB of system RAM; default 128 GB),
+Review the automatic RAM estimate, or set **RAM per phase** manually
+(16–512 GB of system RAM; manual default 128 GB),
 then **Sampling angle** (0.1–30°), **GPUs per phase** (1 or 2), and **Time limit**
 (1–168 whole hours per phase). Defaults are 1°, one GPU and two hours. Smaller
 angles create denser dictionaries; they are not a guarantee of angular accuracy.
@@ -192,3 +193,43 @@ Keep the other phase, submit a replacement for the failed phase, and create a
 replacement merge using both the updated dependency and updated result path.
 See [recovery instructions](../docs/OOM_RECOVERY.md). Matching shards are retained,
 but the current pipeline does not support automatic resume.
+
+## Automatic memory management
+
+New React submissions estimate system RAM from UP1 dimensions, float working
+arrays, NPA/result buffers, a scratch margin, and a dictionary reserve. This is
+an estimate, not a guarantee or a measurement of dictionary size. Review the
+request, retry count and ceiling before submitting; if the estimate exceeds the
+ceiling, submission is blocked. You can disable estimation and enter RAM manually.
+Defaults: estimation enabled, one OOM retry, 256 GB per-phase ceiling. These are
+submission limits, not a promise that the cluster can schedule those resources.
+
+Jobs & results shows cgroup current/peak/limit bytes sampled every five seconds
+inside the GPU job's Slurm step. Samples older than 20 seconds are labeled as
+last samples. A missing cgroup reading is shown as unavailable; the optional
+Slurm per-task MaxRSS fallback is labeled separately and is not total job RAM.
+The high-usage warning starts at 85%. A running job's allocation is not resized.
+
+Keep the app open with live refresh enabled for automatic recovery. On a confirmed
+`OUT_OF_MEMORY`, only the affected phase restarts. Its request doubles up to the
+ceiling and respects the retry limit. Its old shards remain; retries recompute,
+not resume. Other failure types do not trigger memory retries. The merge is
+replaced with both the new input paths and dependencies. Old blocked merges are
+cancelled only after the replacement has been accepted.
+
+Managed runs write a locked, atomic submission journal under their remote scan
+folder. The app saves current receipts (including replacement IDs and history)
+to `~/.kamiak-di/runs/`. Reopen that receipt to reconnect after a restart. Remote
+state is authoritative; a restored receipt does not submit a duplicate initial
+run. If an sbatch outcome is uncertain, automatic submission pauses permanently
+for that pending journal entry. Check its timestamp, recorded command and unique
+Slurm comment with a cluster administrator before reconciling it; never clear
+it and retry without checking whether the job was accepted.
+
+This applies to newly submitted managed runs. Existing queued jobs and old
+receipts do not gain recovery or telemetry automatically. Install the rebuilt
+app to use it; each managed submission uploads its controller, telemetry wrapper,
+and launcher, so an installed scientific backend update is not required. Live
+Kamiak cgroup paths, scheduling policies and end-to-end OOM recovery still need
+a cluster acceptance test. Tests here use fake Slurm commands and synthetic
+cgroups, never real submissions.

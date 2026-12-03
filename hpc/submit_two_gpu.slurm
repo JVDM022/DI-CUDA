@@ -42,8 +42,15 @@ if [[ "$master_input" == *.[sS][hH][tT] ]]; then
   c++ -std=c++14 -O2 "$decoder_source" -o "$scratch_dir/emsoft-di-read-sht"
   export PATH="$scratch_dir:$PATH"
 fi
+# The wrapper executes inside the same srun cgroup as all GPU workers.
+# Uploaded beside this launcher by the managed-memory desktop workflow.
+launcher_dir="${KAMIAK_MEMORY_RUN:-}"
+runner=(python -m emsoft_di.hpc)
+if [[ -n "$launcher_dir" && -f "$launcher_dir/memory_monitor.py" ]]; then
+  runner=(python "$launcher_dir/memory_monitor.py" --output "$launcher_dir/memory-${SLURM_JOB_ID}.json" -- python -m emsoft_di.hpc)
+fi
 # Default: coarse 128-pattern pilot. Arguments override the pilot settings.
-srun --ntasks=1 python -m emsoft_di.hpc \
+srun --ntasks=1 "${runner[@]}" \
   --devices 2 --limit 128 --resolution 3 --cpu-threads 8 \
   --pattern-batch 256 --dictionary-batch 16384 \
   --work-dir "$scratch_dir/index" --output "dictionary-run-${SLURM_JOB_ID}" "$@"
