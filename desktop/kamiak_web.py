@@ -66,6 +66,24 @@ class Session:
         self.state = dict(busy=False, operation='', error=None, notice='Ready to connect to Kamiak.',
                           connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,upload=None,monitor_error=None,chosen=None,phases={},product='Kamiak DI React')
 
+        self.state['saved_runs'] = self.saved_runs()
+        self.last_saved = None
+
+    def saved_runs(self):
+        runs = []
+        for path in (Path.home()/'.kamiak-di'/'runs').glob('di-*.json'):
+            if not re.fullmatch(r'di-[a-f0-9]{12}', path.stem):
+                continue
+            try:
+                record = json.loads(path.read_text())
+                if record['folder'] != 'kikuchipyCUDA/scans/'+path.stem:
+                    continue
+                runs.append(dict(id=path.stem, user=record['user'], jobs=len(record['jobs']),
+                                 saved_at=path.stat().st_mtime))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return sorted(runs, key=lambda run:run['saved_at'], reverse=True)
+
     def snapshot(self):
         with self.lock: return copy.deepcopy(self.state)
 
@@ -144,21 +162,27 @@ class Session:
 
     def persist_run(self):
         run = self.state['run']
-        if not run or not run.get('managed_memory') or not run.get('folder'):
+        if not run or not run.get('folder') or (not run.get('managed_memory') and not run.get('jobs')):
             return
         try:
             directory = Path.home()/'.kamiak-di'/'runs'
             directory.mkdir(parents=True,exist_ok=True)
             destination = directory/(Path(run['folder']).name+'.json')
+            contents = json.dumps(run)
+            if self.last_saved == contents and destination.is_file():
+                self.state['receipt_path']=str(destination)
+                return
             temporary = destination.with_suffix('.tmp')
             with temporary.open('w') as stream:
-                json.dump(run,stream)
+                stream.write(contents)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary,destination)
+            self.last_saved=contents
+            self.state.update(saved_runs=self.saved_runs(),receipt_warning=None)
             self.state['receipt_path']=str(destination)
         except OSError:
-            self.state['receipt_warning']='Could not save the run automatically. Use Save run file to keep replacement job IDs.'
+            self.state['receipt_warning']='Could not save the run automatically. Use Export run file to keep replacement job IDs.'
 
     def choose(self, kind):
         if not self.dialogs: raise ValueError('Native file chooser unavailable; paste a local path instead.')
@@ -192,7 +216,7 @@ class Session:
         return user,ids,ang,up,masters,settings,summary
 
     def begin(self, action, data):
-        if action not in ('login','connect','browse','phases','validate','submit','refresh','download','restore','clear'):
+        if action not in ('login','connect','browse','phases','validate','submit','refresh','download','restore','open_saved','clear'):
             raise ValueError('Unknown action')
         with self.lock:
             if self.state['busy']: raise ValueError('Wait for the current action to finish.')
@@ -259,7 +283,13 @@ class Session:
             run['complete']=True
             run['monitor_ready']=True
             self.persist_run()
-            return 'Jobs submitted. Live monitoring tracks these jobs. Save a run file to reopen them later.'
+            return 'Jobs submitted. Live monitoring tracks these jobs. Reopen this run from Saved runs.'
+        if action=='open_saved':
+            run_id=data.get('id','')
+            if not isinstance(run_id,str) or not re.fullmatch(r'di-[a-f0-9]{12}',run_id):
+                raise ValueError('Invalid saved run')
+            path=Path.home()/'.kamiak-di'/'runs'/(run_id+'.json')
+            return self.perform('restore',dict(receipt=json.loads(path.read_text())))
         if action=='restore':
             receipt=data.get('receipt',{})
             if not isinstance(receipt,dict) or receipt.get('schema')!=2: raise ValueError('Choose a Kamiak DI React run receipt.')
@@ -273,6 +303,7 @@ class Session:
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
             self.state.update(upload=None,run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
+            self.persist_run()
             return 'Saved run opened. Job status updates automatically.'
         run=self.state['run']
         if not run or (not run['jobs'] and not run.get('managed_memory')): raise ValueError('Submit a scan or open a run receipt first.')

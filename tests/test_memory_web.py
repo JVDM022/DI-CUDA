@@ -30,6 +30,20 @@ class ManagedMemoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'retries'):
             session.selection(dict(self.data,memory_retries=3))
 
+    def test_saved_run_survives_restart_without_manual_export(self):
+        record = dict(schema=2, user='researcher', folder='kikuchipyCUDA/scans/di-abcdef123456',
+                      jobs={'123':dict(role='Phase 1')}, complete=True)
+        with patch.object(web.Path,'home',return_value=self.folder):
+            first=web.Session()
+            first.state['run']=record
+            first.persist_run()
+            reopened=web.Session()
+            saved=reopened.state['saved_runs']
+            self.assertEqual([item['id'] for item in saved],['di-abcdef123456'])
+            reopened.perform('open_saved',dict(id=saved[0]['id']))
+            self.assertEqual(reopened.state['run'],record)
+            self.assertEqual(reopened.state['statuses'],{})
+
     def test_manual_memory_is_respected_and_no_retry_is_supported(self):
         settings=web.Session().selection(dict(self.data,auto_memory=False,memory_gb=192,memory_retries=0))[5]
         self.assertEqual(settings['memory_gb'],192)
