@@ -5,6 +5,3 @@ export function jobSummary(jobs,statuses={}) {
  const terminal=rows.filter(([state])=>terminalStates.has((state||'').split(/[ +]/)[0])).length;
  return {total:rows.length,succeeded,terminal,active:rows.length>terminal,percent:rows.length?Math.round(succeeded/rows.length*100):0};
 }
-export function shouldRefresh({enabled,busy,total,active,lastAttempt,now}) {
- return enabled&&!busy&&total>0&&active&&now-lastAttempt>=2000;
-}

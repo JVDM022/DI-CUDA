@@ -56,12 +56,18 @@ class RecoveryTests(unittest.TestCase):
         self.config = dict(ids=[1,3],memory_gb=128,ceiling_gb=256,retry_limit=1,gpus=2,hours=3,resolution=1,npa=True)
         self.slurm = Slurm()
         self.save_config()
+        (self.folder/'memory_ready').touch()
 
     def save_config(self):
         (self.folder/'memory_config.json').write_text(json.dumps(self.config))
 
     def controller(self):
         return control.Controller(self.folder,self.slurm)
+
+    def test_unverified_upload_cannot_trigger_initial_submission(self):
+        (self.folder/'memory_ready').unlink()
+        with self.assertRaisesRegex(RuntimeError,'not been verified'):self.controller().step()
+        self.assertEqual(self.slurm.submissions,[])
 
     def test_first_submission_and_refresh_are_idempotent(self):
         c = self.controller();c.step();c.step()

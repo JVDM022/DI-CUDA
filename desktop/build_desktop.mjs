@@ -18,7 +18,7 @@ const stage=await fs.mkdtemp(path.join(os.tmpdir(),'kamiak-desktop-'));
 try{
  for(const name of ['main.cjs','preload.cjs','file-dialogs.cjs','package.json'])await fs.copyFile(path.join(desktop,'shell',name),path.join(stage,name));
  const payload=path.join(stage,'payload');await fs.mkdir(path.join(payload,'desktop'),{recursive:true});
- for(const name of ['kamiak_di.py','kamiak_web.py','memory_control.py'])await fs.copyFile(path.join(desktop,name),path.join(payload,'desktop',name));
+ for(const name of ['kamiak_di.py','kamiak_web.py','memory_control.py','upload_transfer.py'])await fs.copyFile(path.join(desktop,name),path.join(payload,'desktop',name));
  await fs.cp(path.join(desktop,'web-assets'),path.join(payload,'desktop','web-assets'),{recursive:true});
  await fs.mkdir(path.join(payload,'hpc'),{recursive:true});await fs.copyFile(path.join(root,'hpc/submit_two_gpu.slurm'),path.join(payload,'hpc/submit_two_gpu.slurm'));
  await fs.copyFile(path.join(root,'hpc/memory_monitor.py'),path.join(payload,'hpc/memory_monitor.py'));

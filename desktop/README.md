@@ -65,8 +65,10 @@ check them before retrying to avoid duplicate jobs.
 ## Jobs, receipts and results
 
 - **Jobs & results → Refresh status** displays Slurm states, elapsed time and exit
-  codes. Status refreshes automatically every 2 seconds while the app is open; use the
-  checkbox to pause it or **Refresh status** to check immediately. Refresh waits
+  codes. Updates arrive through a continuous authenticated live feed while the app is
+  open. Use **Live job monitoring** to pause remote checks, or **Check now** for
+  an immediate check. The backend checks Slurm at most once every two seconds
+  after the preceding check finishes, with backoff on errors. Refresh waits
   during uploads, downloads and other actions, and stops once all jobs are terminal.
   The run bar counts successfully completed jobs. Each phase also shows a
   matching progress bar from the total pattern count and latest cumulative
@@ -210,7 +212,7 @@ last samples. A missing cgroup reading is shown as unavailable; the optional
 Slurm per-task MaxRSS fallback is labeled separately and is not total job RAM.
 The high-usage warning starts at 85%. A running job's allocation is not resized.
 
-Keep the app open with live refresh enabled for automatic recovery. On a confirmed
+Keep the app open with live job monitoring enabled for automatic recovery. On a confirmed
 `OUT_OF_MEMORY`, only the affected phase restarts. Its request doubles up to the
 ceiling and respects the retry limit. Its old shards remain; retries recompute,
 not resume. Other failure types do not trigger memory retries. The merge is
@@ -233,3 +235,29 @@ and launcher, so an installed scientific backend update is not required. Live
 Kamiak cgroup paths, scheduling policies and end-to-end OOM recovery still need
 a cluster acceptance test. Tests here use fake Slurm commands and synthetic
 cgroups, never real submissions.
+
+## Upload progress and live feed
+
+Uploads show aggregate bytes sent, average transfer speed, an approximate ETA,
+and the current input file. Input bytes are streamed through OpenSSH without
+loading entire files into RAM. Percent stays below 100 until all remote file
+sizes are verified. A failed transfer or failed verification prevents initial
+job submission; partial remote uploads are retained for diagnosis, not resumed.
+The managed controller requires a verified-upload readiness marker before it
+can submit the initial jobs. Upload completion is separate from job acceptance
+and scientific completion.
+
+The browser keeps one authenticated streaming connection to `/api/events`.
+Upload progress, job states, pattern counters, RAM readings and activity logs
+arrive as server-sent events; the browser no longer polls `/api/state` or sends
+automatic refresh actions. The session token travels in a request header, never
+in the event URL. Disconnections show a reconnecting indicator, retry with
+backoff, and receive a fresh state snapshot on reconnect. Unauthorized streams
+ask the user to reopen the app.
+
+Slurm does not push job events to the desktop: one backend watcher performs
+bounded checks, regardless of how many live subscribers exist. Background
+checks do not continually mark the interface busy. Foreground actions and
+monitoring are serialized; monitoring pauses during transfers and other actions.
+Pausing live job monitoring keeps the local event feed connected for uploads
+and logs. Stopping the app stops monitoring; submitted cluster jobs continue.

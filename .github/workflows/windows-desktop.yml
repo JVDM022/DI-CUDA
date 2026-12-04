@@ -22,6 +22,7 @@ jobs:
       - run: node --test desktop/shell/tests/file-dialogs.test.cjs desktop/shell/tests/jobs.test.mjs
       - run: python -m unittest discover -s tests -p test_web.py -v
       - run: python -m unittest discover -s tests -p test_memory_web.py -v
+      - run: python -m unittest discover -s tests -p test_live_upload.py -v
       - name: Download pinned Python runtime
         shell: pwsh
         run: |

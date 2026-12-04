@@ -126,6 +126,8 @@ class Controller:
         return result
 
     def step(self):
+        if not self.path.exists() and not (self.folder/'memory_ready').is_file():
+            raise RuntimeError('Upload has not been verified. No jobs were submitted.')
         if self.state['pending']:
             raise RuntimeError('A submission outcome is uncertain. Automatic submission is paused to prevent duplicate jobs.')
         for i in range(len(self.config['ids'])):

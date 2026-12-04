@@ -56,24 +56,98 @@ class Session:
     def __init__(self, dialogs=None):
         self.lock = threading.RLock()
         self.dialogs = dialogs
+        self.changed = threading.Condition(self.lock)
+        self.revision = 0
+        self.stopped = threading.Event()
+        self.operation_lock = threading.Lock()
+        self.last_monitor = 0
+        self.monitor_delay = 2
+        self.monitor_thread = None
         self.state = dict(busy=False, operation='', error=None, notice='Ready to connect to Kamiak.',
-                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,chosen=None,phases={},product='Kamiak DI React')
+                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,upload=None,live_enabled=True,monitor_error=None,chosen=None,phases={},product='Kamiak DI React')
 
     def snapshot(self):
         with self.lock: return copy.deepcopy(self.state)
+
+    def publish(self):
+        with self.changed:
+            self.revision += 1
+            self.changed.notify_all()
+
+    def next_event(self, revision, timeout=15):
+        with self.changed:
+            self.changed.wait_for(lambda:self.revision!=revision or self.stopped.is_set(),timeout)
+            return self.revision,copy.deepcopy(self.state)
+
+    def upload_progress(self, progress):
+        with self.lock:
+            self.state['upload'] = dict(self.state.get('upload') or {},**progress)
+            if progress.get('status')=='complete' and self.state.get('run'):
+                self.state['run']['monitor_ready']=True
+                self.persist_run()
+            self.publish()
+
+    def set_live(self, enabled):
+        if type(enabled) is not bool:
+            raise ValueError('Live monitoring must be enabled or disabled.')
+        with self.lock:
+            self.state['live_enabled']=enabled
+            self.publish()
+
+    def monitor_once(self):
+        with self.lock:
+            run = self.state['run']
+            terminal={'COMPLETED','FAILED','CANCELLED','TIMEOUT','OUT_OF_MEMORY','NODE_FAIL','PREEMPTED','BOOT_FAIL','DEADLINE','REVOKED'}
+            active = run and run.get('monitor_ready',True) and (any(self.state['statuses'].get(job,[''])[0].split(' ')[0] not in terminal for job in run['jobs']) or (run.get('managed_memory') and not run.get('complete') and not run.get('recovery_error')))
+            if not self.state['live_enabled'] or self.state['busy'] or not active:
+                return
+        if not self.operation_lock.acquire(blocking=False):
+            return
+        try:
+            # A foreground request may have arrived while the lock was acquired.
+            with self.lock:
+                if self.state['busy']:
+                    return
+            self.perform('refresh',{})
+            self.state['monitor_error']=None
+            self.monitor_delay=2
+        except Exception as exc:
+            self.state['monitor_error']='Live monitoring delayed: '+str(exc)
+            self.monitor_delay=min(60,max(10,self.monitor_delay*2))
+        finally:
+            self.operation_lock.release()
+            self.publish()
+
+    def start_monitor(self):
+        if self.monitor_thread:
+            return
+        def watch():
+            while not self.stopped.wait(.25):
+                if time.monotonic()-self.last_monitor>=self.monitor_delay:
+                    self.monitor_once()
+                    self.last_monitor=time.monotonic()
+        self.monitor_thread=threading.Thread(target=watch,daemon=True)
+        self.monitor_thread.start()
+
+    def stop(self):
+        self.stopped.set()
+        self.publish()
 
     def log(self, text):
         with self.lock:
             self.state['logs'].append(dict(time=time.strftime('%H:%M:%S'), text=text))
             self.state['logs'] = self.state['logs'][-1000:]
             run = self.state['run']
-            if not run: return
+            if not run:
+                self.publish()
+                return
             if text.startswith('Run folder: ~/'): run['folder'] = text.split('~/',1)[1]
             self.persist_run()
             match = re.fullmatch(r'(Phase (\d+) job|Merge job): (\d+)', text)
             if match:
                 run['jobs'][match[3]] = dict(role='Merge' if match[1]=='Merge job' else 'Phase '+match[2])
                 self.persist_run()
+            self.publish()
 
     def persist_run(self):
         run = self.state['run']
@@ -130,16 +204,23 @@ class Session:
         with self.lock:
             if self.state['busy']: raise ValueError('Wait for the current action to finish.')
             self.state.update(busy=True,operation=action,error=None,notice='')
+            if action=='submit':self.state['upload']=dict(status='preparing')
+            self.publish()
         def work():
             try:
-                result = self.perform(action,data)
+                with self.operation_lock:
+                    result = self.perform(action,data)
                 with self.lock:
                     if result: self.state['notice']=result
             except Exception as exc:
+                if action=='submit' and (self.state.get('upload') or {}).get('status') not in ('complete','failed'):
+                    self.upload_progress(dict(status='failed',error='Submission stopped before upload completed. See the action error.'))
                 with self.lock: self.state['error']=str(exc)
                 self.log(str(exc))
             finally:
-                with self.lock: self.state.update(busy=False,operation='')
+                with self.lock:
+                    self.state.update(busy=False,operation='')
+                    self.publish()
         threading.Thread(target=work,daemon=True).start()
 
     def perform(self, action, data):
@@ -175,14 +256,15 @@ class Session:
             self.state['validation']=summary
             if action=='validate': return summary
             if self.state['connected_user']!=user: raise ValueError('Check this username’s connection before submitting.')
-            run=dict(schema=2,user=user,folder=None,jobs={},settings=settings,complete=False,managed_memory='memory_policy' in settings)
+            run=dict(schema=2,user=user,folder=None,jobs={},settings=settings,complete=False,managed_memory='memory_policy' in settings,monitor_ready=False)
             self.state.update(run=run,statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
             files=[(ang,'scan.ang'),(up,'scan.up1')]+[(p,f'master{i+1}.sht') for i,p in enumerate(masters)]
             if len(ids)==2: files.append((ROOT/'tools/merge_cobalt.py','merge_cobalt.py'))
             self.log(f'Submitting: {settings["resolution"]:g}°, {settings["gpus"]} GPU(s), {settings["hours"]} hours, {settings["memory_gb"]} GB RAM per phase; NPA {settings["npa"]}')
-            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'],memory_gb=settings['memory_gb'],**({'memory_policy':settings['memory_policy']} if 'memory_policy' in settings else {}))
+            submit(user,files,ids,settings['npa'],self.log,resolution=settings['resolution'],gpus=settings['gpus'],hours=settings['hours'],memory_gb=settings['memory_gb'],progress=self.upload_progress,**({'memory_policy':settings['memory_policy']} if 'memory_policy' in settings else {}))
             if len(run['jobs']) != len(ids)+(1 if len(ids)==2 else 0): raise RuntimeError('Not all job IDs were received. Accepted jobs remain on Kamiak; inspect the activity log before retrying.')
             run['complete']=True
+            run['monitor_ready']=True
             self.persist_run()
             return 'Jobs submitted. Save your receipt and refresh status to follow this run.'
         if action=='restore':
@@ -197,7 +279,7 @@ class Session:
                 if not re.fullmatch(r'[0-9]+',job) or not isinstance(info,dict) or not re.fullmatch(r'(Phase [0-9]+|Merge)',str(info.get('role',''))): raise ValueError('Invalid receipt job ID or role.')
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
-            self.state.update(run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
+            self.state.update(upload=None,run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
             return 'Receipt restored. Refresh status before downloading.'
         run=self.state['run']
         if not run or (not run['jobs'] and not run.get('managed_memory')): raise ValueError('Submit a scan or open a run receipt first.')
@@ -255,6 +337,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed(): self.reply(403,{'error':'Local access only'}); return
         path=urlsplit(self.path).path
+        if path=='/api/events':
+            if not self.authorized(): self.reply(403,{'error':'Unauthorized local request'}); return
+            self.send_response(200)
+            self.send_header('Content-Type','text/event-stream')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Connection','close')
+            self.end_headers()
+            self.connection.settimeout(20)
+            revision=-1
+            try:
+                while not self.server.session.stopped.is_set():
+                    current,state=self.server.session.next_event(revision)
+                    if self.server.session.stopped.is_set():break
+                    payload=(f'id: {current}\nevent: state\ndata: '+json.dumps(state)+'\n\n') if current!=revision else ': heartbeat\n\n'
+                    self.wfile.write(payload.encode());self.wfile.flush()
+                    revision=current
+            except (OSError,ConnectionError):
+                pass
+            return
         if path=='/api/state':
             if not self.authorized(): self.reply(403,{'error':'Reopen Kamiak DI from the app launcher.'}); return
             self.reply(200,self.server.session.snapshot()); return
@@ -269,6 +371,9 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<length<=1024*1024: raise ValueError('Invalid request size')
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict): raise ValueError('Invalid request')
+            if self.path=='/api/live':
+                self.server.session.set_live(data.get('enabled'))
+                self.reply(200,{'ok':True});return
             if self.path=='/api/shutdown':
                 if self.server.session.snapshot()['busy']: raise ValueError('Wait for the current transfer to finish.')
                 self.reply(200,{'ok':True}); threading.Thread(target=self.server.shutdown,daemon=True).start(); return
@@ -278,10 +383,21 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError) as exc: self.reply(400,{'error':str(exc)})
 
 
+class LocalServer(ThreadingHTTPServer):
+    def shutdown(self):
+        self.session.stop()
+        super().shutdown()
+
+    def server_close(self):
+        if hasattr(self,'session'):self.session.stop()
+        super().server_close()
+
+
 def make_server(session,port=0):
-    server=ThreadingHTTPServer(('127.0.0.1',port),Handler)
+    server=LocalServer(('127.0.0.1',port),Handler)
     server.session=session; server.token=secrets.token_urlsafe(32)
     server.daemon_threads=True
+    session.start_monitor()
     return server
 
 

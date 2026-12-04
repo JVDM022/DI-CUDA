@@ -134,7 +134,7 @@ def single_phase_ang(source, destination, phase_id):
                 out.write(' '.join(fields)+'\n')
 
 
-def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None):
+def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None, progress=None):
     # Preserve an explicit single-phase assignment even with a multiphase source ANG.
     if len(ids)==1:
         with tempfile.TemporaryDirectory(prefix='kamiak-single-phase-') as temporary:
@@ -144,11 +144,11 @@ def submit(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory
                     selected=Path(temporary)/'scan.ang'
                     single_phase_ang(source,selected,ids[0]); source=selected
                 prepared.append((source,name))
-            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy)
-    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy)
+            return _submit_files(user,prepared,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy,progress=progress)
+    return _submit_files(user,files,ids,npa,log,resolution=resolution,gpus=gpus,hours=hours,memory_gb=memory_gb,memory_policy=memory_policy,progress=progress)
 
 
-def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None):
+def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2, memory_gb=128, memory_policy=None, progress=None):
     resolution, gpus, hours = indexing_settings(resolution, gpus, hours)
     memory_gb = memory_setting(memory_gb)
     launcher = ROOT/'hpc/submit_two_gpu.slurm'
@@ -172,19 +172,54 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
         return output
     run(remote + [f'mkdir -p {folder}'])
     log(f'Run folder: ~/{folder}')
-    for source, name in files:
-        log(f'Uploading {source.name} as {name} …')
-        run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'])
-        run(remote + [f'test "$(stat -c %s {folder}/{name})" = {source.stat().st_size}'])
-    if memory_policy is not None:
-        config = dict(ids=ids,npa=npa,resolution=resolution,gpus=gpus,hours=hours,
-                      memory_gb=memory_gb,**memory_policy)
-        with tempfile.TemporaryDirectory(prefix='kamiak-memory-') as temporary:
+    with tempfile.TemporaryDirectory(prefix='kamiak-memory-') as temporary:
+        if memory_policy is not None:
+            config = dict(ids=ids,npa=npa,resolution=resolution,gpus=gpus,hours=hours,
+                          memory_gb=memory_gb,**memory_policy)
             manifest = Path(temporary)/'memory_config.json'
             manifest.write_text(json.dumps(config))
-            for source, name in [(ROOT/'desktop/memory_control.py','memory_control.py'),
-                                 (ROOT/'hpc/memory_monitor.py','memory_monitor.py'),(manifest,'memory_config.json')]:
-                run(['scp','-B','-o','ConnectTimeout=12',str(source),f'{host}:{folder}/{name}'])
+            files += [(ROOT/'desktop/memory_control.py','memory_control.py'),
+                      (ROOT/'hpc/memory_monitor.py','memory_monitor.py'),(manifest,'memory_config.json')]
+        total = sum(source.stat().st_size for source,name in files)
+        completed = 0
+        started = time.monotonic()
+        current_name = ''
+        def report(sent, size, status):
+            elapsed = max(.001,time.monotonic()-started)
+            transferred = completed+sent
+            speed = transferred/elapsed
+            if progress:
+                progress(dict(file=current_name,file_bytes=sent,file_total=size,
+                              sent_bytes=transferred,total_bytes=total,
+                              percent=(100 if status=='complete' else min(99.9,transferred/total*100)),
+                              bytes_per_second=speed,eta_seconds=max(0,(total-transferred)/speed) if speed else None,
+                              status=status))
+        try:
+            for source, name in files:
+                if not re.fullmatch(r'[A-Za-z0-9._-]+',name):
+                    raise ValueError('Invalid upload filename')
+                current_name = source.name if name in ('scan.ang','scan.up1','master1.sht','master2.sht') else 'Job support files'
+                size = source.stat().st_size
+                log(f'Uploading {source.name} as {name} …')
+                report(0,size,'uploading')
+                if progress:
+                    from upload_transfer import upload_file
+                    upload_file(source,[*remote[:1],'-T','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',*remote[1:]],folder+'/'+name,
+                                lambda sent:report(sent,size,'uploading'))
+                else:
+                    run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'])
+                report(size,size,'verifying')
+                run(remote + [f'test "$(stat -c %s {folder}/{name})" = {size}'])
+                completed += size
+            current_name = ''
+            report(0,0,'complete')
+        except Exception:
+            # Preserve the last reported byte count; a broken pipe is never 100% complete.
+            if progress:
+                progress(dict(status='failed',file=current_name,error='Upload failed; no jobs were submitted.'))
+            raise
+    if memory_policy is not None:
+        run(remote + [f'touch {folder}/memory_ready'])
         result = memory_snapshot(user,folder)
         for job, info in result['jobs'].items():
             log(f"{info['role']} job: {job}")
@@ -192,6 +227,7 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
             raise RuntimeError(result['error'])
     else:
         run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
+
 
 
 

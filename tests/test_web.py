@@ -102,6 +102,7 @@ class WebTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             data=self.inputs(Path(tmp));session=web.Session();session.state['connected_user']='researcher'
             def submit(user,files,ids,npa,log,**settings):
+                self.assertTrue(callable(settings.pop('progress')))
                 self.assertEqual(settings,dict(resolution=2.5,gpus=2,hours=6,memory_gb=128))
                 log('Run folder: ~/kikuchipyCUDA/scans/di-123456abcdef');log('Phase 3 job: 123')
             with patch.object(web,'submit',side_effect=submit): session.perform('submit',data)
