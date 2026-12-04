@@ -64,10 +64,9 @@ check them before retrying to avoid duplicate jobs.
 
 ## Jobs, receipts and results
 
-- **Jobs & results → Refresh status** displays Slurm states, elapsed time and exit
+- **Jobs & results** displays Slurm states, elapsed time and exit
   codes. Updates arrive through a continuous authenticated live feed while the app is
-  open. Use **Live job monitoring** to pause remote checks, or **Check now** for
-  an immediate check. The backend checks Slurm at most once every two seconds
+  open. Use **Live job monitoring** to pause or resume remote checks. The backend checks Slurm at most once every two seconds
   after the preceding check finishes, with backoff on errors. Refresh waits
   during uploads, downloads and other actions, and stops once all jobs are terminal.
   The run bar counts successfully completed jobs. Each phase also shows a
@@ -76,8 +75,8 @@ check them before retrying to avoid duplicate jobs.
   they include processed invalid patterns, and 100% matching still requires
   export and successful scheduler completion. Merge jobs have no pattern counter. The last
   successful check time is shown; refresh errors leave previous states visible.
-- **Save receipt** downloads a JSON file containing the run folder, job IDs and
-  resource settings, without credentials. **Open receipt** restores a run; saved
+- **Save run file** downloads a JSON file containing the run folder, job IDs and
+  resource settings, without credentials. **Open saved run** restores a run; saved
   completion states are not trusted.
 - Choose a local folder and **Download results** after every recorded phase and
   merge job succeeds. The app rechecks remote completion before downloading.

@@ -165,7 +165,7 @@ class Session:
             os.replace(temporary,destination)
             self.state['receipt_path']=str(destination)
         except OSError:
-            self.state['receipt_warning']='Could not save the receipt automatically. Use Save receipt to keep replacement job IDs.'
+            self.state['receipt_warning']='Could not save the run automatically. Use Save run file to keep replacement job IDs.'
 
     def choose(self, kind):
         if not self.dialogs: raise ValueError('Native file chooser unavailable; paste a local path instead.')
@@ -266,7 +266,7 @@ class Session:
             run['complete']=True
             run['monitor_ready']=True
             self.persist_run()
-            return 'Jobs submitted. Save your receipt and refresh status to follow this run.'
+            return 'Jobs submitted. Live monitoring tracks these jobs. Save a run file to reopen them later.'
         if action=='restore':
             receipt=data.get('receipt',{})
             if not isinstance(receipt,dict) or receipt.get('schema')!=2: raise ValueError('Choose a Kamiak DI React run receipt.')
@@ -280,7 +280,7 @@ class Session:
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
             self.state.update(upload=None,run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
-            return 'Receipt restored. Refresh status before downloading.'
+            return 'Saved run opened. Enable live monitoring to see the latest job states.'
         run=self.state['run']
         if not run or (not run['jobs'] and not run.get('managed_memory')): raise ValueError('Submit a scan or open a run receipt first.')
         if action=='refresh' and run.get('managed_memory') is True:
