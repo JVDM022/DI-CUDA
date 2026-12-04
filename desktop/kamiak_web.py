@@ -64,7 +64,7 @@ class Session:
         self.monitor_delay = 2
         self.monitor_thread = None
         self.state = dict(busy=False, operation='', error=None, notice='Ready to connect to Kamiak.',
-                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,upload=None,live_enabled=True,monitor_error=None,chosen=None,phases={},product='Kamiak DI React')
+                          connected_user=None, run=None, logs=[], validation=None, statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},memory_estimate=None,upload=None,monitor_error=None,chosen=None,phases={},product='Kamiak DI React')
 
     def snapshot(self):
         with self.lock: return copy.deepcopy(self.state)
@@ -87,19 +87,12 @@ class Session:
                 self.persist_run()
             self.publish()
 
-    def set_live(self, enabled):
-        if type(enabled) is not bool:
-            raise ValueError('Live monitoring must be enabled or disabled.')
-        with self.lock:
-            self.state['live_enabled']=enabled
-            self.publish()
-
     def monitor_once(self):
         with self.lock:
             run = self.state['run']
             terminal={'COMPLETED','FAILED','CANCELLED','TIMEOUT','OUT_OF_MEMORY','NODE_FAIL','PREEMPTED','BOOT_FAIL','DEADLINE','REVOKED'}
             active = run and run.get('monitor_ready',True) and (any(self.state['statuses'].get(job,[''])[0].split(' ')[0] not in terminal for job in run['jobs']) or (run.get('managed_memory') and not run.get('complete') and not run.get('recovery_error')))
-            if not self.state['live_enabled'] or self.state['busy'] or not active:
+            if self.state['busy'] or not active:
                 return
         if not self.operation_lock.acquire(blocking=False):
             return
@@ -280,7 +273,7 @@ class Session:
                 roles.append(info['role'])
             if len(set(roles))!=len(roles): raise ValueError('Duplicate receipt tasks.')
             self.state.update(upload=None,run=copy.deepcopy(receipt),statuses={},status_checked_at=None,pattern_progress={},progress_error=None,memory={},receipt_path=None,receipt_warning=None)
-            return 'Saved run opened. Enable live monitoring to see the latest job states.'
+            return 'Saved run opened. Job status updates automatically.'
         run=self.state['run']
         if not run or (not run['jobs'] and not run.get('managed_memory')): raise ValueError('Submit a scan or open a run receipt first.')
         if action=='refresh' and run.get('managed_memory') is True:
@@ -371,9 +364,6 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<length<=1024*1024: raise ValueError('Invalid request size')
             data=json.loads(self.rfile.read(length))
             if not isinstance(data,dict): raise ValueError('Invalid request')
-            if self.path=='/api/live':
-                self.server.session.set_live(data.get('enabled'))
-                self.reply(200,{'ok':True});return
             if self.path=='/api/shutdown':
                 if self.server.session.snapshot()['busy']: raise ValueError('Wait for the current transfer to finish.')
                 self.reply(200,{'ok':True}); threading.Thread(target=self.server.shutdown,daemon=True).start(); return

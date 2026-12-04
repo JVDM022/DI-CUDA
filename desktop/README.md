@@ -66,7 +66,7 @@ check them before retrying to avoid duplicate jobs.
 
 - **Jobs & results** displays Slurm states, elapsed time and exit
   codes. Updates arrive through a continuous authenticated live feed while the app is
-  open. Use **Live job monitoring** to pause or resume remote checks. The backend checks Slurm at most once every two seconds
+  open. The backend checks Slurm at most once every two seconds
   after the preceding check finishes, with backoff on errors. Refresh waits
   during uploads, downloads and other actions, and stops once all jobs are terminal.
   The run bar counts successfully completed jobs. Each phase also shows a
@@ -211,7 +211,7 @@ last samples. A missing cgroup reading is shown as unavailable; the optional
 Slurm per-task MaxRSS fallback is labeled separately and is not total job RAM.
 The high-usage warning starts at 85%. A running job's allocation is not resized.
 
-Keep the app open with live job monitoring enabled for automatic recovery. On a confirmed
+Keep the app open for automatic recovery. On a confirmed
 `OUT_OF_MEMORY`, only the affected phase restarts. Its request doubles up to the
 ceiling and respects the retry limit. Its old shards remain; retries recompute,
 not resume. Other failure types do not trigger memory retries. The merge is
@@ -258,5 +258,4 @@ Slurm does not push job events to the desktop: one backend watcher performs
 bounded checks, regardless of how many live subscribers exist. Background
 checks do not continually mark the interface busy. Foreground actions and
 monitoring are serialized; monitoring pauses during transfers and other actions.
-Pausing live job monitoring keeps the local event feed connected for uploads
-and logs. Stopping the app stops monitoring; submitted cluster jobs continue.
+Stopping the app stops monitoring; submitted cluster jobs continue.

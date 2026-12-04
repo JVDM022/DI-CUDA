@@ -98,15 +98,14 @@ class LiveTests(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as error:urllib.request.urlopen(request,timeout=3)
             self.assertEqual(error.exception.code,403)
 
-    def test_monitor_runs_once_without_marking_the_app_busy_and_can_be_paused(self):
+    def test_monitor_runs_once_without_marking_the_app_busy_and_serializes_checks(self):
         self.session.last_monitor=10**20  # Keep the watcher idle during direct assertions.
         self.session.state['run']=dict(jobs={'1':dict(role='Phase 1')},complete=True)
         self.session.state['statuses']={'1':['RUNNING','','0:0']}
         with patch.object(self.session,'perform') as perform:
             self.session.monitor_once();perform.assert_called_once_with('refresh',{})
             self.assertFalse(self.session.state['busy'])
-            self.session.set_live(False);self.session.monitor_once();self.assertEqual(perform.call_count,1)
-            self.session.set_live(True);self.session.operation_lock.acquire()
+            self.session.operation_lock.acquire()
             try:self.session.monitor_once()
             finally:self.session.operation_lock.release()
             self.assertEqual(perform.call_count,1)
@@ -118,8 +117,8 @@ class LiveTests(unittest.TestCase):
             self.session.monitor_once()
             perform.assert_not_called()
 
-    def test_live_toggle_is_authenticated_and_validated(self):
-        request=urllib.request.Request(self.origin+'/api/live',headers={'X-Kamiak-Token':self.server.token,'Content-Type':'application/json'},data=b'{"enabled":false}')
-        with urllib.request.urlopen(request,timeout=3) as response:self.assertEqual(response.status,200)
-        self.assertFalse(self.session.state['live_enabled'])
-        with self.assertRaises(ValueError):self.session.set_live('false')
+    def test_active_run_is_monitored_without_an_action_request(self):
+        self.session.state['run']=dict(jobs={'1':dict(role='Phase 1')},complete=True)
+        checked=threading.Event()
+        with patch.object(self.session,'perform',side_effect=lambda *_: checked.set()):
+            self.assertTrue(checked.wait(timeout=4))
