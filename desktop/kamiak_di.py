@@ -160,7 +160,7 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
     host = user + '@kamiak.wsu.edu'
     folder = 'kikuchipyCUDA/scans/di-' + uuid.uuid4().hex[:12]
     remote = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12', host]
-    def run(args, **kwargs):
+    def run(args, stage, **kwargs):
         result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **kwargs)
         output = result.stdout.decode("utf-8", errors="replace").strip()
@@ -168,9 +168,10 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
             for line in output.splitlines():
                 log(line)
         if result.returncode:
-            raise RuntimeError(f'{args[0]} exited with status {result.returncode}')
+            detail = f'\n{output}' if output else ''
+            raise RuntimeError(f'{stage} failed (exit {result.returncode}).{detail}')
         return output
-    run(remote + [f'mkdir -p {folder}'])
+    run(remote + [f'mkdir -p {folder}'], f'Creating ~/{folder}')
     log(f'Run folder: ~/{folder}')
     with tempfile.TemporaryDirectory(prefix='kamiak-memory-') as temporary:
         if memory_policy is not None:
@@ -207,9 +208,12 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
                     upload_file(source,[*remote[:1],'-T','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=3',*remote[1:]],folder+'/'+name,
                                 lambda sent:report(sent,size,'uploading'))
                 else:
-                    run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'])
+                    run(['scp', '-B', '-o', 'ConnectTimeout=12', str(source), f'{host}:{folder}/{name}'], f'Uploading {name}')
                 report(size,size,'verifying')
-                run(remote + [f'test "$(stat -c %s {folder}/{name})" = {size}'])
+                run(remote + [f'actual=$(stat -c %s {folder}/{name}) || exit 1; '
+                              f'if [ "$actual" != {size} ]; then '
+                              f'echo "Expected {size} bytes, found $actual bytes"; exit 1; fi'],
+                    f'Verifying ~/{folder}/{name}')
                 completed += size
             current_name = ''
             report(0,0,'complete')
@@ -219,14 +223,14 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
                 progress(dict(status='failed',file=current_name,error='Upload failed; no jobs were submitted.'))
             raise
     if memory_policy is not None:
-        run(remote + [f'touch {folder}/memory_ready'])
+        run(remote + [f'touch {folder}/memory_ready'], f'Marking ~/{folder} ready for submission')
         result = memory_snapshot(user,folder)
         for job, info in result['jobs'].items():
             log(f"{info['role']} job: {job}")
         if result.get('error'):
             raise RuntimeError(result['error'])
     else:
-        run(remote + [f'bash -s -- {folder}'], input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
+        run(remote + [f'bash -s -- {folder}'], f'Submitting Slurm jobs for ~/{folder}', input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
 
 
 
