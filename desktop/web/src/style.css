@@ -13,64 +13,43 @@
 
 .patternprogress{display:flex;flex-direction:column;gap:5px;min-width:170px}.patternprogress progress{width:100%;accent-color:#3266d5}.patternprogress small{display:block;max-width:240px;font-size:11px;color:#52627a}
 
-.memorysettings{display:grid;gap:12px;margin:16px 0;padding:16px;background:#f3f6fb;border-radius:10px}.memorysettings label:first-child {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  cursor: pointer;
-}
-.memorysettings input[type=checkbox] {
-  appearance: none;
-  display: grid;
-  place-content: center;
-  flex: 0 0 20px;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  padding: 0;
-  border: 1.5px solid #708984;
-  border-radius: 6px;
-  background: white;
-  cursor: inherit;
-}
-.memorysettings input[type=checkbox]:checked {
-  background: #146c65;
-  border-color: #146c65;
-}
-.memorysettings input[type=checkbox]:checked::after {
-  content: "";
-  width: 5px;
-  height: 9px;
-  border: solid white;
-  border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
-.memorysettings input[type=checkbox]:focus-visible {
-  outline: 2px solid #146c65;
-  outline-offset: 3px;
-}
-.memorysettings label:has(input[type=checkbox]:disabled) { opacity: .6; cursor: default; }
-@media (forced-colors: active) {
-  .memorysettings input[type=checkbox] { appearance: auto; }
-  .memorysettings input[type=checkbox]:checked::after { content: none; }
-}
-.memorysettings p{font-size:13px;color:#52627a;margin:0}.memoryusage{display:flex;flex-direction:column;gap:5px;min-width:150px}.memoryusage small{font-size:11px;color:#52627a}.memoryusage progress{width:100%;accent-color:#3266d5}.memoryusage .memorywarning{accent-color:#c46b09}
+.memorysettings{display:grid;gap:12px;margin:16px 0;padding:16px;background:#f3f6fb;border-radius:10px}.memorysettings p{font-size:13px;color:#52627a;margin:0}.memoryusage{display:flex;flex-direction:column;gap:5px;min-width:150px}.memoryusage small{font-size:11px;color:#52627a}.memoryusage progress{width:100%;accent-color:#3266d5}.memoryusage .memorywarning{accent-color:#c46b09}
 
 .uploadcard{margin-bottom:20px}.uploadcard progress{width:100%;height:14px;accent-color:#3266d5;margin-top:14px}.uploadcard p,.uploadcard small{color:#52627a}.feedstatus{font-size:12px;color:#607089;margin-right:18px}.feedstatus.live{color:#237349}.feedstatus.reconnecting{color:#aa650c}
 
 /* Shared desktop palette and spacing across scan setup, jobs and results. */
-:root{--blue:#126965;--border:#d4e1dd;--muted:#536b69;color:#163432;background:#f1f5f3}
-.sidebar{background:linear-gradient(165deg,#113e3c,#102c34 75%);color:#d9eae4}
-.brand b,nav button.active svg{color:#8fe1d1}.brandmark{background:#21766d}
-nav button,.sidehelp{color:#c4dad5}nav button.active{background:#22544f;color:white;box-shadow:inset 3px 0 #88ded0}nav button:hover{background:#204942}
-header{background:#fafcfb;border-bottom-color:#d6e3df}
-h1{color:#123f3c;letter-spacing:-.045em}h2{color:#173e3b}
-.card,.jobtoolbar,.modal{border-radius:16px;border-color:var(--border);box-shadow:0 4px 18px #153c3410}
-.primary,.primary:not(:disabled):hover{background:#146c65;color:white}
-.outline{color:#24534d;border-color:#c5d9d2}.fileicon,.downloadicon,.taskicon{background:#dfefea;color:#186359}
-.memorysettings,.tip{background:#eff6f2;color:#365750}.unitinput:focus-within,input:focus,select:focus{outline-color:#b5e1d4;border-color:#277c71}
-.jobprogress progress,.patternprogress progress,.uploadcard progress{accent-color:#15756a}
-.runlibrary{display:flex;gap:18px;align-items:center;padding:16px 20px;margin-bottom:18px;background:#e5f1ec;border:1px solid #bdd7cc;border-radius:14px}.runlibrary label{font-size:14px;color:#204f48;white-space:nowrap}.runlibrary select{max-width:620px}
-.jobcard{overflow-x:auto}.jobcard th{background:#f3f7f5;color:#526b64}.terminal{background:#102e31;color:#e4f1e9}
+:root{--blue:#206aa3;--border:#cadfec;--muted:#435e75;color:#173951;background:#eff7fd}
+.sidebar{background:linear-gradient(165deg,#e0f2ff,#cce6fa 75%);color:#173951}
+.brand b,nav button.active svg{color:#205683}.brandmark{background:#21699d}
+nav button,.sidehelp{color:#304f67}nav button.active{background:#b2daf6;color:white;box-shadow:inset 3px 0 #2375ab}nav button:hover{background:#c1e2fa}
+header{background:#f5fbff;border-bottom-color:#cadeef}
+h1{color:#143e60;letter-spacing:-.045em}h2{color:#204563}
+.card,.jobtoolbar,.modal{border-radius:16px;border-color:var(--border);box-shadow:0 4px 18px #15436a12}
+.primary,.primary:not(:disabled):hover{background:#206aa3;color:white}
+.outline{color:#265678;border-color:#b8d3e6}.fileicon,.downloadicon,.taskicon{background:#e0f1fd;color:#215f90}
+.memorysettings,.tip{background:#eaf5fd;color:#325973}.unitinput:focus-within,input:focus,select:focus{outline-color:#98cbe9;border-color:#236fa4}
+.jobprogress progress,.patternprogress progress,.uploadcard progress{accent-color:#2577ac}
+.runlibrary{display:flex;gap:18px;align-items:center;padding:16px 20px;margin-bottom:18px;background:#e0f1fd;border:1px solid #b9d9ee;border-radius:14px}.runlibrary label{font-size:14px;color:#204f70;white-space:nowrap}.runlibrary select{max-width:620px}
+.jobcard{overflow-x:auto}.jobcard th{background:#f1f8fd;color:#465d72}.terminal{background:#17394f;color:#e4f2fa}
 @media(max-width:700px){.runlibrary{align-items:stretch;flex-direction:column;gap:6px}}
+
+.brand, nav button.active { color: #163f61; }
+.brandmark, nav button em { color: white; }
+.setting-toggle {
+  display: inline-flex; justify-content: flex-start; gap: 10px; align-items: center;
+  width: fit-content; min-height: 36px; padding: 0 2px; background: transparent;
+  color: #214764; font-weight: 600; white-space: normal; text-align: left;
+}
+.toggle-track {
+  display: flex; align-items: center; flex: 0 0 40px; height: 24px;
+  padding: 3px; border: 1px solid #5a7790; border-radius: 20px; background: #647e92;
+}
+.toggle-track > span {
+  width: 16px; height: 16px; border-radius: 50%; background: white;
+  transition: transform .16s ease;
+}
+.setting-toggle[aria-checked=true] .toggle-track { background: #206aa3; border-color: #206aa3; }
+.setting-toggle[aria-checked=true] .toggle-track > span { transform: translateX(16px); }
+.setting-toggle:focus-visible { outline: 2px solid #165a89; outline-offset: 3px; border-radius: 5px; }
+@media (prefers-reduced-motion: reduce) { .toggle-track > span { transition: none; } }
+@media (forced-colors: active) { .toggle-track > span { background: ButtonText; } }
