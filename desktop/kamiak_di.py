@@ -82,10 +82,29 @@ def estimate_memory(up, gpus=1, npa=True, resolution=1.):
                 basis='Scan working arrays, NPA/results, 50% scratch margin and dictionary reserve. Heuristic; dense dictionaries can require more RAM.')
 
 
+def valid_run_folder(folder):
+    return isinstance(folder, str) and bool(re.fullmatch(
+        r'(?:kikuchipyCUDA/scans|/scratch/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*)/di-[a-f0-9]{12}', folder))
+
+
+def result_root(folder):
+    return folder if folder and folder.startswith('/scratch/') else 'kikuchipyCUDA'
+
+
+def scratch_workspace(user, run_id):
+    command = f'module load StdEnv && mkworkspace -n {run_id}'
+    output = ssh_command(user, 'bash -lc ' + shlex.quote(command))
+    paths = [line.rstrip('/') + '/' + run_id for line in output.splitlines() if line.startswith('/scratch/')]
+    if len(paths) != 1 or not valid_run_folder(paths[0]):
+        raise RuntimeError('Kamiak did not return a usable scratch workspace: ' + output)
+    return paths[0]
+
+
 def memory_snapshot(user, folder):
-    if not re.fullmatch(r'kikuchipyCUDA/scans/di-[a-f0-9]{12}',str(folder)):
+    if not valid_run_folder(folder):
         raise ValueError('Invalid managed run folder')
-    command = '"$HOME/kikuchipyCUDA/KikuchiPyCUDA/bin/python" "$HOME/'+folder+'/memory_control.py"'
+    script = folder+'/memory_control.py'
+    command = f'test -O {folder} && test -O {script} && "$HOME/kikuchipyCUDA/KikuchiPyCUDA/bin/python" {script}'
     return json.loads(ssh_command(user,command,timeout=150))
 
 
@@ -94,15 +113,15 @@ def batch_script(count, ids, npa, *, resolution=1., gpus=1, hours=2, memory_gb=1
     memory_gb = memory_setting(memory_gb)
     days, remainder = divmod(hours, 24)
     time_limit = (f'{days}-' if days else '') + f'{remainder:02d}:00:00'
-    lines = ['set -euo pipefail', 'cd "$HOME/kikuchipyCUDA/dictionary-indexing-cuda"',
-             'root="$HOME/kikuchipyCUDA"', 'run="$HOME/$1"', 'jobs=()']
+    lines = ['set -euo pipefail', 'cd "$1"',
+             'root="$HOME/kikuchipyCUDA"', 'run="$PWD"', 'export KAMIAK_DI_OUTPUT_ROOT="$run"', 'jobs=()']
     for i in range(count):
         lines.extend([
             f'id=$(sbatch --parsable --gres=gpu:{gpus} --mem={memory_gb}G --time={time_limit} "$run/submit_two_gpu.slurm" --patterns "$run/scan.up1" --ang "$run/scan.ang" --master "$run/master{i+1}.sht" --devices {gpus} --limit 0 --resolution {resolution:g}' + (' --npa' if npa else '') + ')',
             'jobs+=("${id%%;*}")', f'echo "Phase {ids[i]} job: ${{id%%;*}}"'])
     if count == 2:
         lines.extend([
-            "printf -v cmd '%q ' " + '"$root/KikuchiPyCUDA/bin/python" "$run/merge_cobalt.py" "$root/dictionary-run-${jobs[0]}/indexed.h5" "$root/dictionary-run-${jobs[1]}/indexed.h5" "$run/combined" ' + f'{ids[0]} {ids[1]} "$run/master1.sht" "$run/master2.sht"',
+            "printf -v cmd '%q ' " + '"$root/KikuchiPyCUDA/bin/python" "$run/merge_cobalt.py" "$run/dictionary-run-${jobs[0]}/indexed.h5" "$run/dictionary-run-${jobs[1]}/indexed.h5" "$run/combined" ' + f'{ids[0]} {ids[1]} "$run/master1.sht" "$run/master2.sht"',
             'merge=$(sbatch --parsable --partition=kamiak --cpus-per-task=2 --mem=8G --time=00:30:00 --dependency="afterok:${jobs[0]}:${jobs[1]}" --job-name=phase-merge --wrap="$cmd")',
             'echo "Merge job: ${merge%%;*}"',
             'echo "Combined results: $run/combined"'])
@@ -158,7 +177,7 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
     log(check_connection(user))
     files = [(launcher, 'submit_two_gpu.slurm')] + list(files)
     host = user + '@kamiak.wsu.edu'
-    folder = 'kikuchipyCUDA/scans/di-' + uuid.uuid4().hex[:12]
+    folder = scratch_workspace(user, 'di-' + uuid.uuid4().hex[:12])
     remote = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=12', host]
     def run(args, stage, **kwargs):
         result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -171,11 +190,11 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
             detail = f'\n{output}' if output else ''
             raise RuntimeError(f'{stage} failed (exit {result.returncode}).{detail}')
         return output
-    run(remote + [f'mkdir -p {folder}'], f'Creating ~/{folder}')
-    log(f'Run folder: ~/{folder}')
+    run(remote + [f'mkdir -m 700 {folder}'], f'Creating {folder}')
+    log(f'Run folder: {folder}')
     with tempfile.TemporaryDirectory(prefix='kamiak-memory-') as temporary:
         if memory_policy is not None:
-            config = dict(ids=ids,npa=npa,resolution=resolution,gpus=gpus,hours=hours,
+            config = dict(scratch_run=True,ids=ids,npa=npa,resolution=resolution,gpus=gpus,hours=hours,
                           memory_gb=memory_gb,**memory_policy)
             manifest = Path(temporary)/'memory_config.json'
             manifest.write_text(json.dumps(config))
@@ -213,7 +232,7 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
                 run(remote + [f'actual=$(stat -c %s {folder}/{name}) || exit 1; '
                               f'if [ "$actual" != {size} ]; then '
                               f'echo "Expected {size} bytes, found $actual bytes"; exit 1; fi'],
-                    f'Verifying ~/{folder}/{name}')
+                    f'Verifying {folder}/{name}')
                 completed += size
             current_name = ''
             report(0,0,'complete')
@@ -223,14 +242,14 @@ def _submit_files(user, files, ids, npa, log, *, resolution=1., gpus=1, hours=2,
                 progress(dict(status='failed',file=current_name,error='Upload failed; no jobs were submitted.'))
             raise
     if memory_policy is not None:
-        run(remote + [f'touch {folder}/memory_ready'], f'Marking ~/{folder} ready for submission')
+        run(remote + [f'touch {folder}/memory_ready'], f'Marking {folder} ready for submission')
         result = memory_snapshot(user,folder)
         for job, info in result['jobs'].items():
             log(f"{info['role']} job: {job}")
         if result.get('error'):
             raise RuntimeError(result['error'])
     else:
-        run(remote + [f'bash -s -- {folder}'], f'Submitting Slurm jobs for ~/{folder}', input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
+        run(remote + [f'bash -s -- {folder}'], f'Submitting Slurm jobs for {folder}', input=batch_script(len(ids), ids, npa, resolution=resolution, gpus=gpus, hours=hours, memory_gb=memory_gb).encode("utf-8"))
 
 
 
@@ -313,14 +332,16 @@ def parse_pattern_progress(text):
                 matching_complete=completed == total)
 
 
-def job_progress(user, jobs):
+def job_progress(user, jobs, folder=None):
     """Return the total and latest counter per GPU without transferring full logs."""
     ids = [job for job, info in jobs.items() if info['role'].startswith('Phase ')]
     if any(not re.fullmatch(r'[0-9]+', job) for job in ids):
         raise ValueError('Invalid job ID for progress monitoring.')
     if not ids:
         return {}
-    commands = ['cd "$HOME/kikuchipyCUDA/dictionary-indexing-cuda" || exit 1']
+    if folder and not valid_run_folder(folder):
+        raise ValueError('Invalid progress folder')
+    commands = [f'cd {folder} || exit 1'] if folder and folder.startswith('/scratch/') else ['cd "$HOME/kikuchipyCUDA/dictionary-indexing-cuda" || exit 1']
     extract = shlex.quote('/UP data:.*; run: [0-9,]+ patterns;/ {total=$0; delete workers} /GPU [0-9]+: completed [0-9,]+ patterns/ {workers[$2]=$0} END {print total; for (gpu in workers) print workers[gpu]}')
     for job in ids:
         log = f'dictionary-indexing-{job}.log'
@@ -566,8 +587,8 @@ class KamiakApp:
     def append_log(self, message):
         self.log.configure(state='normal'); self.log.insert('end', time.strftime('%H:%M:%S')+'  '+message+'\n')
         self.log.see('end'); self.log.configure(state='disabled')
-        if message.startswith('Run folder: ~/'):
-            self.remote_folder = message.split('~/', 1)[1]
+        if message.startswith('Run folder: '):
+            self.remote_folder = message.removeprefix('Run folder: ').removeprefix('~/')
         match = re.search(r'^(Phase (\d+) job|Merge job): (\d+)$', message)
         if match:
             job_id = match[3]
@@ -648,7 +669,7 @@ class KamiakApp:
         for row in self.table.get_children(): self.table.delete(row)
         for job, info in self.jobs.items(): self.table.insert('', 'end', text=job, values=(info['role'],info['state'],info['elapsed'],info['exit']))
         if not self.remote_folder: self.job_summary.set('No remote run selected. Submit a scan or open a receipt.')
-        if self.remote_folder: self.job_summary.set(f'{self.session_user}@kamiak.wsu.edu  ·  ~/{self.remote_folder}')
+        if self.remote_folder: self.job_summary.set(f'{self.session_user}@kamiak.wsu.edu  ·  {self.remote_folder}')
 
     def refresh(self):
         if not self.jobs:
@@ -662,14 +683,14 @@ class KamiakApp:
         self.task('Checking Slurm job states…', lambda: job_status(user, ids), done)
 
     def result_paths(self):
-        paths = [f'kikuchipyCUDA/dictionary-run-{job}' for job, info in self.jobs.items() if info['role'].startswith('Phase ')]
+        paths = [f'{result_root(self.remote_folder)}/dictionary-run-{job}' for job, info in self.jobs.items() if info['role'].startswith('Phase ')]
         if any(info['role']=='Merge' for info in self.jobs.values()) and self.remote_folder:
             paths.append(self.remote_folder+'/combined')
         return paths
 
     def copy_paths(self):
         if not self.jobs: return
-        text = '\n'.join(f'{self.session_user}@kamiak.wsu.edu:~/{path}' for path in self.result_paths())
+        text = '\n'.join(f'{self.session_user}@kamiak.wsu.edu:{path}' for path in self.result_paths())
         self.root.clipboard_clear(); self.root.clipboard_append(text); self.message.set('Result paths copied.')
 
     def download(self):
@@ -707,7 +728,7 @@ class KamiakApp:
         try:
             data = json.loads(Path(path).read_text())
             valid_user(data['user'])
-            if data['schema'] != 1 or not re.fullmatch(r'kikuchipyCUDA/scans/di-[a-f0-9]{12}', data['folder']): raise ValueError('Invalid run receipt.')
+            if data['schema'] != 1 or not valid_run_folder(data['folder']): raise ValueError('Invalid run receipt.')
             jobs = data['jobs']
             if not jobs or len(jobs)>3: raise ValueError('Invalid receipt job count.')
             for job, info in jobs.items():

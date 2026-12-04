@@ -53,4 +53,4 @@ fi
 srun --ntasks=1 "${runner[@]}" \
   --devices 2 --limit 128 --resolution 3 --cpu-threads 8 \
   --pattern-batch 256 --dictionary-batch 16384 \
-  --work-dir "$scratch_dir/index" --output "dictionary-run-${SLURM_JOB_ID}" "$@"
+  --work-dir "$scratch_dir/index" --output "${KAMIAK_DI_OUTPUT_ROOT:-$KIKUCHIPY_CUDA_ROOT}/dictionary-run-${SLURM_JOB_ID}" "$@"

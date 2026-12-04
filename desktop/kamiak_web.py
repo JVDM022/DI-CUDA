@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from kamiak_di import (ROOT, phases, valid_user, indexing_settings, inspect_inputs,
-                       check_connection, submit, job_status, job_progress, memory_setting, estimate_memory, memory_snapshot)
+                       valid_run_folder, result_root, check_connection, submit, job_status, job_progress, memory_setting, estimate_memory, memory_snapshot)
 
 ASSETS = Path(__file__).resolve().parent/'web-assets'
 
@@ -76,7 +76,7 @@ class Session:
                 continue
             try:
                 record = json.loads(path.read_text())
-                if record['folder'] != 'kikuchipyCUDA/scans/'+path.stem:
+                if not valid_run_folder(record['folder']) or Path(record['folder']).name != path.stem:
                     continue
                 runs.append(dict(id=path.stem, user=record['user'], jobs=len(record['jobs']),
                                  saved_at=path.stat().st_mtime))
@@ -152,7 +152,10 @@ class Session:
             if not run:
                 self.publish()
                 return
-            if text.startswith('Run folder: ~/'): run['folder'] = text.split('~/',1)[1]
+            if text.startswith('Run folder: '):
+                folder = text.removeprefix('Run folder: ').removeprefix('~/')
+                if valid_run_folder(folder):
+                    run['folder'] = folder
             self.persist_run()
             match = re.fullmatch(r'(Phase (\d+) job|Merge job): (\d+)', text)
             if match:
@@ -294,7 +297,7 @@ class Session:
             receipt=data.get('receipt',{})
             if not isinstance(receipt,dict) or receipt.get('schema')!=2: raise ValueError('Choose a Kamiak DI React run receipt.')
             valid_user(receipt.get('user',''))
-            if not re.fullmatch(r'kikuchipyCUDA/scans/di-[a-f0-9]{12}',str(receipt.get('folder',''))): raise ValueError('Invalid receipt run folder.')
+            if not valid_run_folder(receipt.get('folder')): raise ValueError('Invalid receipt run folder.')
             jobs=receipt.get('jobs',{})
             if not isinstance(jobs,dict) or not (0 if receipt.get('managed_memory') is True else 1)<=len(jobs)<=3 or type(receipt.get('complete')) is not bool: raise ValueError('Invalid receipt job data.')
             roles=[]
@@ -321,7 +324,7 @@ class Session:
         self.state['status_checked_at']=time.time()
         if action=='refresh':
             try:
-                self.state['pattern_progress']=job_progress(run['user'],run['jobs'])
+                self.state['pattern_progress']=job_progress(run['user'],run['jobs'],run['folder'])
                 self.state['progress_error']=None
             except Exception as exc:
                 self.state['pattern_progress']={}
@@ -333,7 +336,7 @@ class Session:
             if not data.get('destination') or not destination.is_dir(): raise ValueError('Choose an existing local download folder.')
             target=destination/Path(run['folder']).name
             target.mkdir(exist_ok=False)
-            paths=[f'kikuchipyCUDA/dictionary-run-{job}' for job,info in run['jobs'].items() if info['role'].startswith('Phase ')]
+            paths=[f"{result_root(run['folder'])}/dictionary-run-{job}" for job,info in run['jobs'].items() if info['role'].startswith('Phase ')]
             if any(info['role']=='Merge' for info in run['jobs'].values()): paths.append(run['folder']+'/combined')
             for path in paths:
                 self.log('Downloading ~/'+path)

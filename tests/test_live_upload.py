@@ -46,7 +46,7 @@ class UploadTests(unittest.TestCase):
                 commands.append(args)
                 if 'bash -s --' in args[-1]:self.assertEqual(events[-1]['status'],'complete')
                 return subprocess.CompletedProcess(args,0,b'')
-            with patch.object(backend,'check_connection',return_value='Ready'),patch.object(backend.subprocess,'run',side_effect=execute),patch.object(upload_transfer,'upload_file',side_effect=lambda source,remote,destination,progress:progress(source.stat().st_size)):
+            with patch.object(backend,'scratch_workspace',return_value='/scratch/user/work/di-0123456789ab'), patch.object(backend,'check_connection',return_value='Ready'),patch.object(backend.subprocess,'run',side_effect=execute),patch.object(upload_transfer,'upload_file',side_effect=lambda source,remote,destination,progress:progress(source.stat().st_size)):
                 backend._submit_files('researcher',[(source,'scan.up1')],[1],False,lambda text:None,progress=events.append)
             self.assertEqual(events[-1]['status'],'complete')
             self.assertEqual(events[-1]['percent'],100)
@@ -59,7 +59,7 @@ class UploadTests(unittest.TestCase):
         def execute(args,**kwargs):
             commands.append(args)
             return subprocess.CompletedProcess(args,1 if 'stat -c %s' in args[-1] else 0,b'')
-        with patch.object(backend,'check_connection',return_value='Ready'),patch.object(backend.subprocess,'run',side_effect=execute),patch.object(upload_transfer,'upload_file',side_effect=lambda source,remote,destination,progress:progress(source.stat().st_size)):
+        with patch.object(backend,'scratch_workspace',return_value='/scratch/user/work/di-0123456789ab'), patch.object(backend,'check_connection',return_value='Ready'),patch.object(backend.subprocess,'run',side_effect=execute),patch.object(upload_transfer,'upload_file',side_effect=lambda source,remote,destination,progress:progress(source.stat().st_size)):
             with self.assertRaises(RuntimeError):backend._submit_files('researcher',[],[1],False,lambda text:None,progress=events.append)
         self.assertEqual(events[-1]['status'],'failed')
         self.assertFalse(any('bash -s --' in args[-1] for args in commands))

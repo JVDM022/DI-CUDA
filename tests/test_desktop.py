@@ -13,6 +13,16 @@ SPEC.loader.exec_module(app)
 
 
 class DesktopTests(unittest.TestCase):
+    def test_workspace_uses_allocated_scratch_and_rejects_unsafe_paths(self):
+        run = 'di-0123456789ab'
+        with patch.object(app, 'ssh_command', return_value='/scratch/users/name/work/') as remote:
+            self.assertEqual(app.scratch_workspace('name', run), '/scratch/users/name/work/' + run)
+            self.assertIn('mkworkspace -n ' + run, remote.call_args.args[1])
+        for invalid in ['/home/user/work', '/scratch/../home', '/scratch/x;whoami']:
+            with patch.object(app, 'ssh_command', return_value=invalid), self.assertRaises(RuntimeError):
+                app.scratch_workspace('name', run)
+        self.assertTrue(app.valid_run_folder('kikuchipyCUDA/scans/' + run))
+
     def test_ram_request_is_validated_and_applies_to_each_phase(self):
         script = app.batch_script(2, [1, 2], False, memory_gb=256)
         self.assertEqual(script.count('--mem=256G'), 2)
@@ -69,14 +79,14 @@ class DesktopTests(unittest.TestCase):
             outputs=[b'',b'',b'',b'',b'',b'Phase 1 job: 123\nMerge job: 456\n']
             responses=[subprocess.CompletedProcess([],0,o) for o in outputs]
             log=[]
-            with patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',side_effect=responses) as mocked:
+            with patch.object(app,'scratch_workspace',return_value='/scratch/user/work/di-0123456789ab'), patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',side_effect=responses) as mocked:
                 app.submit('researcher',[(p,'scan.ang')],[1],False,log.append, resolution=2.5, gpus=2, hours=6)
                 script = mocked.call_args.kwargs['input'].decode()
                 self.assertIn('--gres=gpu:2 --mem=128G --time=06:00:00', script)
                 self.assertIn('--devices 2 --limit 0 --resolution 2.5', script)
             self.assertIn('Phase 1 job: 123',log)
             self.assertIn('Merge job: 456',log)
-            with patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',return_value=subprocess.CompletedProcess([],1,b'permission denied')):
+            with patch.object(app,'scratch_workspace',return_value='/scratch/user/work/di-0123456789ab'), patch.object(app,'check_connection',return_value='Environment ready'), patch.object(app.subprocess,'run',return_value=subprocess.CompletedProcess([],1,b'permission denied')):
                 with self.assertRaises(RuntimeError): app.submit('researcher',[],[1],False,lambda _:None)
 
     def test_preflight_checks_modules_and_failure_blocks_upload(self):

@@ -40,8 +40,12 @@ def atomic_json(path, value):
 class Controller:
     def __init__(self, folder, execute=command):
         self.folder = Path(folder).resolve()
-        self.execute = execute
         self.config = json.loads((self.folder/'memory_config.json').read_text())
+        self.scratch = self.config.get('scratch_run') is True
+        self.install = Path.home()/'kikuchipyCUDA' if self.scratch else self.folder.parents[1]
+        self.output = self.folder if self.scratch else self.install
+        self.workdir = self.folder if self.scratch else self.install/'dictionary-indexing-cuda'
+        self.execute = execute
         self.validate()
         self.path = self.folder/'memory_state.json'
         self.state = json.loads(self.path.read_text()) if self.path.exists() else dict(jobs={}, history=[], pending=None, cancel=[], events=[])
@@ -89,8 +93,11 @@ class Controller:
         c = self.config
         days, hours = divmod(c['hours'],24)
         time_limit = (f'{days}-' if days else '')+f'{hours:02d}:00:00'
-        args = ['--export=ALL,KAMIAK_MEMORY_RUN='+str(self.folder),f'--gres=gpu:{c["gpus"]}',f'--mem={memory}G',f'--time={time_limit}',
-                '--chdir='+str(self.folder.parents[1]/'dictionary-indexing-cuda'),
+        exports = '--export=ALL,KAMIAK_MEMORY_RUN='+str(self.folder)
+        if self.scratch:
+            exports += ',KAMIAK_DI_OUTPUT_ROOT='+str(self.folder)
+        args = [exports,f'--gres=gpu:{c["gpus"]}',f'--mem={memory}G',f'--time={time_limit}',
+                '--chdir='+str(self.workdir),
                 str(self.folder/'submit_two_gpu.slurm'),'--patterns',str(self.folder/'scan.up1'),
                 '--ang',str(self.folder/'scan.ang'),'--master',str(self.folder/f'master{index+1}.sht'),
                 '--devices',str(c['gpus']),'--limit','0','--resolution',str(c['resolution'])]
@@ -103,13 +110,13 @@ class Controller:
         phases = [self.state['jobs'][f'phase{i}']['id'] for i in range(2)]
         if self.state['jobs'].get('merge',{}).get('inputs') == phases:
             return
-        root = self.folder.parents[1]
+        root = self.install
         args = [str(root/'KikuchiPyCUDA/bin/python'),str(self.folder/'merge_cobalt.py'),
-                *[str(root/f'dictionary-run-{job}/indexed.h5') for job in phases],
+                *[str(self.output/f'dictionary-run-{job}/indexed.h5') for job in phases],
                 str(self.folder/'combined'),*[str(x) for x in self.config['ids']],
                 str(self.folder/'master1.sht'),str(self.folder/'master2.sht')]
         self.submit('merge',['--partition=kamiak','--cpus-per-task=2','--mem=8G','--time=00:30:00',
-                            '--job-name=phase-merge','--chdir='+str(root/'dictionary-indexing-cuda'),
+                            '--job-name=phase-merge','--chdir='+str(self.workdir),
                             '--dependency=afterok:'+':'.join(phases),'--wrap='+shlex.join(args)],
                     dict(role='Merge',inputs=phases))
 
