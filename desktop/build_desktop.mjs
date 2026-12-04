@@ -13,7 +13,9 @@ const archive=process.argv.slice(2).find(arg=>arg!=='--windows');
 if(!archive)throw Error('Usage: node desktop/build_desktop.mjs [--windows] PYTHON_RUNTIME.tar.gz');
 const sha=crypto.createHash('sha256').update(await fs.readFile(archive)).digest('hex');
 const expected=windows?'96694b50dcfde13d56e40346ddaa552a9cd650290e9b933cecf83c1d82226960':'2f11b8aa3726bdbd87dd9eb76568412faddf4f47e26913fa45d6a2e424972acd';
-if(sha!==expected)throw Error('Unexpected Python runtime checksum');
+// Also accept the arm64 archive from python-build-standalone release 20261124.
+const accepted=windows?[expected]:[expected,'9d6d9d0d85feda3f9cb4eb3e048f0fed21ed280feda087927eaa4fbc7124826f'];
+if(!accepted.includes(sha))throw Error('Unexpected Python runtime checksum');
 const stage=await fs.mkdtemp(path.join(os.tmpdir(),'kamiak-desktop-'));
 try{
  for(const name of ['main.cjs','preload.cjs','file-dialogs.cjs','package.json'])await fs.copyFile(path.join(desktop,'shell',name),path.join(stage,name));
